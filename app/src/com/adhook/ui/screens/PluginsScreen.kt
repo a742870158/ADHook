@@ -2,18 +2,16 @@ package com.adhook.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.adhook.plugin.PluginArtifactPublisher
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
 import kotlinx.coroutines.delay
@@ -30,21 +27,21 @@ private const val TAB_INSTALLED = 0
 private const val TAB_MARKET = 1
 
 /**
- * 插件页：已安装 / 市场。持有 PluginViewModel 的状态收集与导入启动器；
- * 具体列表拆成可独立测试的 Composable。
+ * 插件页：已安装 / 市场。持有 PluginViewModel 的状态收集与页内导航；
+ * 顶部 logo 行的导入与设置入口由外壳提供，页内不再重复放置。
  */
 @Composable
 fun PluginsPage(
     paddingValues: PaddingValues,
     viewModel: PluginViewModel,
+    state: PluginUiState,
     showSettings: Boolean,
     onDetailVisibilityChanged: (Boolean) -> Unit,
-    onOpenSettings: () -> Unit,
-    onCloseSettings: () -> Unit
+    onCloseSettings: () -> Unit,
+    onImport: () -> Unit
 ) {
-    val state by viewModel.state.collectAsState()
     val context = LocalContext.current
-    var tab by remember { mutableIntStateOf(TAB_INSTALLED) }
+    var tab by rememberSaveable { mutableIntStateOf(TAB_INSTALLED) }
     var selectedPluginId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedPluginId) {
@@ -60,15 +57,6 @@ fun PluginsPage(
             selectedPluginId = null
             viewModel.closeDetail()
         }
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            viewModel.previewLocal(uri, allowUnsigned = state.developerMode)
-        }
-    }
-    val launchImport = {
-        importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
     }
 
     LaunchedEffect(state.error) {
@@ -106,11 +94,8 @@ fun PluginsPage(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(paddingValues)) {
-            if (state.loading || state.busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-            if (showSettings) {
-                PluginSettingsScreen(
+            when {
+                showSettings -> PluginSettingsScreen(
                     modifier = Modifier.weight(1f),
                     developerMode = state.developerMode,
                     busy = state.busy,
@@ -123,8 +108,7 @@ fun PluginsPage(
                     onSetSourceEnabled = viewModel::setSourceEnabled,
                     onRefreshSource = viewModel::refreshSource
                 )
-            } else if (selectedPluginId != null) {
-                PluginDetailPage(
+                selectedPluginId != null -> PluginDetailPage(
                     modifier = Modifier.weight(1f),
                     detail = state.detail?.takeIf { it.plugin.id == selectedPluginId },
                     sources = state.sources,
@@ -135,39 +119,39 @@ fun PluginsPage(
                         viewModel.closeDetail()
                     }
                 )
-            } else {
-                TabRow(
-                    selectedTabIndex = tab,
-                    containerColor = MaterialTheme.colorScheme.background
-                ) {
-                    Tab(selected = tab == TAB_INSTALLED, onClick = { tab = TAB_INSTALLED },
-                        text = { Text("已安装") })
-                    Tab(selected = tab == TAB_MARKET, onClick = { tab = TAB_MARKET },
-                        text = { Text("市场") })
-                }
-                when (tab) {
-                    TAB_INSTALLED -> InstalledPluginsTab(
-                        modifier = Modifier.weight(1f),
-                        installed = state.installed,
-                        storeWarnings = state.storeWarnings,
-                        busy = state.busy || state.refreshing,
-                        loading = state.loading,
-                        onRefresh = viewModel::refreshAll,
-                        onImport = launchImport,
-                        onOpenDetail = { selectedPluginId = it },
-                        onUninstall = viewModel::uninstall,
-                        onOpenMarket = { tab = TAB_MARKET }
+                else -> {
+                    Spacer(Modifier.height(6.dp))
+                    AdSegmentedTabs(
+                        items = listOf("已安装", "市场"),
+                        selectedIndex = tab,
+                        onSelected = { tab = it },
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                    else -> PluginMarketTab(
-                        modifier = Modifier.weight(1f),
-                        sources = state.sources,
-                        market = state.market,
-                        refreshing = state.refreshing,
-                        busy = state.busy,
-                        onRefreshMarket = { viewModel.refreshMarket(force = true) },
-                        onOpenSettings = onOpenSettings,
-                        onInstall = viewModel::installFromMarket
-                    )
+                    Spacer(Modifier.height(10.dp))
+                    when (tab) {
+                        TAB_INSTALLED -> InstalledPluginsTab(
+                            modifier = Modifier.weight(1f),
+                            installed = state.installed,
+                            storeWarnings = state.storeWarnings,
+                            busy = state.busy || state.refreshing,
+                            initialLoading = state.loading,
+                            onImport = onImport,
+                            onOpenDetail = { selectedPluginId = it },
+                            onUninstall = viewModel::uninstall,
+                            onOpenMarket = { tab = TAB_MARKET }
+                        )
+                        else -> PluginMarketTab(
+                            modifier = Modifier.weight(1f),
+                            sources = state.sources,
+                            market = state.market,
+                            refreshing = state.refreshing,
+                            initialLoading = state.loading,
+                            busy = state.busy,
+                            onRefreshMarket = { viewModel.refreshMarket(force = true) },
+                            onAddSource = viewModel::addSource,
+                            onInstall = viewModel::installFromMarket
+                        )
+                    }
                 }
             }
         }
@@ -203,8 +187,7 @@ private fun InstalledPluginsTab(
     installed: List<PluginInstallUi>,
     storeWarnings: List<String>,
     busy: Boolean,
-    loading: Boolean,
-    onRefresh: () -> Unit,
+    initialLoading: Boolean,
     onImport: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onUninstall: (String) -> Unit,
@@ -235,26 +218,12 @@ private fun InstalledPluginsTab(
             }
         )
     }
+
+    // 已安装列表是本地数据，不提供下拉刷新；安装/卸载与回到前台时会自动重读。
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Spacer(Modifier.height(4.dp))
-            AdSectionHeader(
-                title = "已安装插件",
-                trailingText = if (installed.isEmpty()) null else "${installed.size} 个",
-                trailingContent = {
-                    IconButton(onClick = onRefresh, enabled = !busy && !loading) {
-                        Icon(Icons.Default.Refresh, "刷新插件", tint = MaterialTheme.colorScheme.primary)
-                    }
-                    IconButton(onClick = onImport, enabled = !busy) {
-                        Icon(Icons.Default.FileDownload, "导入本地插件",
-                            tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            )
-        }
         if (storeWarnings.isNotEmpty()) {
             item {
                 AdCard {
@@ -268,22 +237,36 @@ private fun InstalledPluginsTab(
                 }
             }
         }
-        if (installed.isEmpty()) {
+        if (installed.isEmpty() && initialLoading) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("正在加载插件列表…", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else if (installed.isEmpty()) {
             item {
                 AdCard {
-                    Text("底座不含第三方深度 Hook，安装插件后生效",
-                        style = MaterialTheme.typography.titleSmall)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "插件声明目标应用与功能开关；安装后默认启用，但功能规则默认关闭，" +
-                            "需在应用详情逐个开启。可在本页导入本地 zip，或前往市场安装。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onImport, enabled = !busy) { Text("导入本地插件") }
-                        OutlinedButton(onClick = onOpenMarket, enabled = !busy) { Text("前往市场") }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        Text("还没有安装插件", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "底座不含第三方深度 Hook，插件声明目标应用与功能开关；" +
+                                "安装后默认启用，功能规则默认关闭，需在应用详情逐个开启。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onImport, enabled = !busy) { Text("导入本地插件") }
+                            OutlinedButton(onClick = onOpenMarket, enabled = !busy) { Text("前往市场") }
+                        }
                     }
                 }
             }
@@ -309,19 +292,38 @@ private fun InstalledPluginCard(
     SwipeToRevealContainer(onDelete = onUninstall) {
         AdCard(onClick = onClick) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    plugin.name,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold, fontSize = 15.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            plugin.name,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        AdBadge(text = "v${plugin.version}",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            textColor = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        plugin.description.ifBlank { "已安装并默认启用；功能规则需在应用详情逐项开启。" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.width(8.dp))
-                AdBadge(text = "v${plugin.version}",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    textColor = MaterialTheme.colorScheme.primary)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

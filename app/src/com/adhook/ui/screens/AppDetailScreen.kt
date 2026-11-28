@@ -39,13 +39,19 @@ fun AppDetailScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                actions = {
+                    if (loading) {
+                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
         }, containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             item {
                 AdCard {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -94,7 +100,7 @@ fun AppDetailScreen(
                                     else -> null
                                 },
                                 onCheckedChange = { onFeature(feature.id, it) })
-                            if (index < snapshot.features.lastIndex) HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+                            if (index < snapshot.features.lastIndex) HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                         }
                     }
                 }
@@ -146,7 +152,7 @@ private fun LazyListScope.ruleGroup(
     item { AdSectionHeader(title = title, trailingText = trailing) }
     if (rules.isEmpty()) {
         item { AdCard { Text(emptyText, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp)) } }
+            color = MaterialTheme.colorScheme.onSurfaceVariant) } }
     } else {
         items(rules, key = { "$title:${it.id}" }) { rule ->
             val ruleHits = hitCounts?.get(rule.id) ?: 0

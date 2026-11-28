@@ -1,24 +1,36 @@
 package com.adhook.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 @Composable
 fun AdCard(
@@ -102,6 +114,101 @@ fun AdSectionHeader(
     }
 }
 
+/**
+ * 柔和分段选择器：用圆角胶囊背景替换 Material TabRow 的硬指示线，
+ * 与卡片、搜索框保持同一套圆角语言。
+ */
+@Composable
+fun AdSegmentedTabs(
+    items: List<String>,
+    selectedIndex: Int,
+    onSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                val background by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    label = "segmentBackground"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    label = "segmentContent"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(background)
+                        .selectable(selected = selected, role = Role.Tab) { onSelected(index) }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = contentColor,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 下拉刷新容器：内容滚动到顶部后下拉触发 [onRefresh]，
+ * 刷新状态由调用方持有的 [refreshing] 驱动，避免手动管理计时器。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdPullToRefreshBox(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val state = rememberPullToRefreshState()
+    val currentRefreshing by rememberUpdatedState(refreshing)
+    LaunchedEffect(refreshing) {
+        if (refreshing) state.startRefresh() else state.endRefresh()
+    }
+    LaunchedEffect(state.isRefreshing) {
+        if (!state.isRefreshing || currentRefreshing) return@LaunchedEffect
+        onRefresh()
+        // 由调用方的刷新状态驱动收起；即使刷新快到没有产生一次“refreshing=true”的重组，
+        // 也要主动结束下拉动画，避免指示器一直转圈。
+        delay(120)
+        while (currentRefreshing) delay(50)
+        state.endRefresh()
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .nestedScroll(state.nestedScrollConnection)
+    ) {
+        content()
+        PullToRefreshContainer(
+            state = state,
+            modifier = Modifier.align(Alignment.TopCenter),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
 @Composable
 fun AdIconBox(
     icon: ImageVector,
@@ -139,9 +246,7 @@ fun AdSwitchRow(
     enabled: Boolean = true
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {

@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,14 +33,9 @@ import com.adhook.config.backup.BackupManager
 import com.adhook.config.model.GlobalConfig
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
-import com.adhook.util.DownloadedUpdate
-import com.adhook.util.ReleaseInfo
-import com.adhook.util.UpdateChecker
-import com.adhook.util.UpdateInstallRequest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -59,21 +54,15 @@ fun AboutPage(
     paddingValues: PaddingValues,
     repository: ConsoleRepository,
     appVersion: String,
-    pluginCount: Int,
-    totalAppsCount: Int,
     globalConfig: GlobalConfig,
     onSdkToggle: (String, Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    checkingUpdate: Boolean,
     saving: Boolean = false,
     onDataRestored: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateDialogInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
-    var downloadProgress by remember { mutableStateOf<Float?>(null) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadedUpdate by remember { mutableStateOf<DownloadedUpdate?>(null) }
 
     var isBackingUp by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
@@ -141,79 +130,22 @@ fun AboutPage(
                     title = "Telegram 交流群",
                     subtitle = "t.me/ADHook (点击直接跳转)",
                     badgeText = "加入",
-                    onClick = {
-                        openTelegramGroup(context)
-                    }
+                    onClick = { openTelegramGroup(context) }
                 )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 AboutActionRow(
                     title = "GitHub 开源仓库",
                     subtitle = "a742870158/ADHook",
                     badgeText = "访问",
-                    onClick = {
-                        openBrowser(context, "https://github.com/a742870158/ADHook")
-                    }
+                    onClick = { openBrowser(context, "https://github.com/a742870158/ADHook") }
                 )
-            }
-        }
-
-        item {
-            AdSectionHeader(title = "架构与特性")
-            AdCard {
-                AboutInfoRow(
-                    title = "插件方案",
-                    value = "$pluginCount 个插件"
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
-                AboutInfoRow(
-                    title = "本机扫描应用",
-                    value = "$totalAppsCount 个应用托管"
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
-                AboutInfoRow(
-                    title = "底层框架支持",
-                    value = "LSPosed / LibXposed API101"
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
-                AboutInfoRow(
-                    title = "开源许可证",
-                    value = "Apache-2.0"
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
-                AboutInfoRow(
-                    title = "安全保护隔离",
-                    value = "LSPosed 作用域决定注入 · 插件功能默认关闭"
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 AboutActionRow(
                     title = "检测更新",
-                    subtitle = "当前版本: $appVersion",
-                    badgeText = if (isCheckingUpdate) "检查中..." else "检查更新",
-                    onClick = {
-                        if (isCheckingUpdate) return@AboutActionRow
-                        isCheckingUpdate = true
-                        Toast.makeText(context, "正在查询 GitHub 最新 Release...", Toast.LENGTH_SHORT).show()
-                        scope.launch {
-                            val result = try { UpdateChecker.checkUpdate(appVersion) }
-                                finally { isCheckingUpdate = false }
-                            result.onSuccess { release ->
-                                if (release != null) {
-                                    updateDialogInfo = release
-                                    downloadedUpdate = null
-                                } else {
-                                    Toast.makeText(context, "已是最新版本 (v$appVersion)", Toast.LENGTH_SHORT).show()
-                                }
-                            }.onFailure { e ->
-                                Toast.makeText(context, "检测更新失败: ${e.message}", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
+                    subtitle = "当前版本: v$appVersion",
+                    badgeText = if (checkingUpdate) "检查中..." else "检查更新",
+                    enabled = !checkingUpdate,
+                    onClick = onCheckUpdate
                 )
             }
         }
@@ -223,13 +155,12 @@ fun AboutPage(
             AdCard {
                 AdSwitchRow(
                     title = "规则触发 Toast 提示",
-                    subtitle = "开启后，应用主进程触发 Hook 规则执行成功时弹出系统 Toast 提示（同一应用 2 秒内冷却防刷屏）。",
+                    subtitle = "命中 Hook 规则时弹出系统 Toast 提示（同一应用 2 秒内冷却防刷屏）。",
                     checked = globalConfig.isRuleToastEnabled,
                     enabled = !saving,
                     onCheckedChange = { onSdkToggle("rule_toast", it) }
                 )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 AdSwitchRow(
                     title = "在近期任务中隐藏",
                     subtitle = "开启后 ADHook 不在系统近期任务列表中显示，可随时关闭恢复显示。",
@@ -245,8 +176,9 @@ fun AboutPage(
             AdCard {
                 AboutActionRow(
                     title = "备份全部配置",
-                    subtitle = "导出订阅、本地规则、全局与单应用设置至 Download/ADHook",
+                    subtitle = "导出订阅、本地规则、全局与单应用设置、插件市场源与已装插件记录至 Download/ADHook",
                     badgeText = if (isBackingUp) "备份中..." else "备份",
+                    enabled = !isBackingUp,
                     onClick = {
                         if (isBackingUp) return@AboutActionRow
                         isBackingUp = true
@@ -262,12 +194,12 @@ fun AboutPage(
                         }
                     }
                 )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.surfaceVariant)
-
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 AboutActionRow(
                     title = "从备份恢复",
-                    subtitle = "选择 adhook_backup_*.json 覆盖当前配置",
+                    subtitle = "选择 adhook_backup_*.json 恢复配置；插件二进制与发布者信任不随备份迁移",
                     badgeText = if (isRestoring) "恢复中..." else "恢复",
+                    enabled = !isRestoring,
                     onClick = {
                         if (isRestoring) return@AboutActionRow
                         restoreFilePickerLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
@@ -280,7 +212,12 @@ fun AboutPage(
             AdSectionHeader(title = "使用说明")
             AdCard {
                 Text(
-                    text = "1. 在 LSPosed 管理器中启用 ADHook 模块，勾选需要去广告的目标应用作用域；\n2. 本项目声明包名的应用拥有专属的深度定制去广告实现，但去广告能力不仅限于这几个应用；\n3. 在 LSPosed 勾选第三方应用后可挂载通用拦截；额外宿主需在本模块应用详情页主动授权，才能经配置服务保存拾取规则与上报状态；\n4. 支持从规则中心订阅导入远程规则库，随时保持云端最新去广告能力。",
+                    text = "1. 在 LSPosed 中启用 ADHook 模块，只勾选需要注入的应用作用域；敏感应用建议不勾选。\n" +
+                        "2. 作用域内默认执行通用 SDK 断源与规则折叠，不需要逐个应用打开 Hook 总开关。\n" +
+                        "3. 在「插件」页从市场镜像或本地 zip 安装插件：安装即默认启用，插件声明的功能规则默认关闭，需在应用详情逐个开启。\n" +
+                        "4. 在「规则」页添加远程规则订阅，或从顶部 logo 行导入/导出本地规则 JSON；规则按身份同步，不覆盖逐条偏好。\n" +
+                        "5. 在「应用」页搜索并进入详情，管理插件功能、拾取规则与订阅规则，也可开启拾取器录入新规则。\n" +
+                        "6. 「关于」页可备份与恢复配置；插件二进制、发布者信任与宿主授权不随备份迁移，换机后需重新安装插件。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 20.sp
@@ -291,146 +228,6 @@ fun AboutPage(
         item {
             Spacer(modifier = Modifier.height(32.dp))
         }
-    }
-
-    // 升级检测弹窗
-    if (updateDialogInfo != null) {
-        val release = updateDialogInfo!!
-        AlertDialog(
-            onDismissRequest = {
-                if (!isDownloading) {
-                    updateDialogInfo = null
-                    downloadProgress = null
-                }
-            },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.SystemUpdate,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "发现新版本 ${release.tagName}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = "当前版本: v$appVersion  ➜  最新: ${release.tagName}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (release.apkSize > 0) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        val sizeMb = String.format(java.util.Locale.CHINA, "%.2f MB", release.apkSize / (1024.0 * 1024.0))
-                        Text(
-                            text = "安装包大小: $sizeMb",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "更新说明：",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = (if (release.sha256 == null) "官方API未提供SHA-256，受管下载已停用；仅可手动打开官方发布页。\n\n" else "下载将核对官方SHA-256、包名/版本及当前证书元数据；系统安装器仍负责最终验签与用户确认。\n\n") + release.changelog.ifBlank { "发布未提供更新说明" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 18.sp
-                    )
-
-                    if (isDownloading) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        val p = downloadProgress ?: 0f
-                        LinearProgressIndicator(
-                            progress = { p },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (p >= 1f) "下载及SHA-256核对完成，正在准备系统安装入口..." else "正在下载并核对新版本... ${(p * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isDownloading && release.sha256 != null,
-                    onClick = {
-                        isDownloading = true
-                        downloadProgress = 0f
-                        scope.launch {
-                            try {
-                                val update = downloadedUpdate?.takeIf { it.releaseTag == release.tagName }
-                                    ?: UpdateChecker.downloadApk(context, release) { progress ->
-                                        if (isDownloading && updateDialogInfo?.tagName == release.tagName) downloadProgress = progress
-                                    }.getOrThrow()
-                                downloadedUpdate = update
-                                when (UpdateChecker.installApk(context, update).getOrThrow()) {
-                                    UpdateInstallRequest.INSTALLER_OPENED -> {
-                                        updateDialogInfo = null
-                                        downloadedUpdate = null
-                                        downloadProgress = null
-                                        Toast.makeText(context, "已打开系统安装器，请自行确认；系统仍会验签", Toast.LENGTH_LONG).show()
-                                    }
-                                    UpdateInstallRequest.PERMISSION_REQUIRED ->
-                                        Toast.makeText(context, "请授权后返回再次准备安装，无需重新下载", Toast.LENGTH_LONG).show()
-                                }
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Exception) {
-                                downloadedUpdate = null
-                                Toast.makeText(context, "更新下载或校验失败: ${failure.message}；可自行打开官方发布页", Toast.LENGTH_LONG).show()
-                            } finally { isDownloading = false }
-                        }
-                    }
-                ) {
-                    Text(if (isDownloading) "下载/核对中..." else if (release.sha256 == null) "缺少官方SHA-256" else if (downloadedUpdate != null) "准备系统安装" else "下载并核对更新")
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        enabled = !isDownloading,
-                        onClick = {
-                            openBrowser(context, release.htmlUrl)
-                        }
-                    ) {
-                        Text("官方发布页")
-                    }
-                    if (!isDownloading) {
-                        TextButton(
-                            onClick = {
-                                updateDialogInfo = null
-                                downloadProgress = null
-                            }
-                        ) {
-                            Text("取消")
-                        }
-                    }
-                }
-            }
-        )
     }
 
     // 备份恢复确认弹窗
@@ -444,9 +241,7 @@ fun AboutPage(
         }
         AlertDialog(
             onDismissRequest = {
-                if (!isRestoring) {
-                    pendingRestore = null
-                }
+                if (!isRestoring) pendingRestore = null
             },
             icon = {
                 Icon(
@@ -475,7 +270,13 @@ fun AboutPage(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "• 备份时间: $timeStr\n• 应用版本: v${sum.appVersion}\n• 托管应用: ${sum.appCount} 个\n• 自定义规则: ${sum.customRuleCount} 条\n• 规则订阅: ${sum.subscriptionCount} 个",
+                        text = "• 备份时间: $timeStr\n" +
+                            "• 应用版本: v${sum.appVersion}\n" +
+                            "• 托管应用: ${sum.appCount} 个\n" +
+                            "• 自定义规则: ${sum.customRuleCount} 条\n" +
+                            "• 规则订阅: ${sum.subscriptionCount} 个\n" +
+                            "• 插件来源: ${sum.pluginSourceCount} 个\n" +
+                            "• 已装插件记录: ${sum.installedPluginCount} 个",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
@@ -492,7 +293,9 @@ fun AboutPage(
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                     Text(
-                        text = "⚠️ 恢复操作将完全覆盖当前的全局开关、应用规则与订阅源。\n系统会在覆盖前自动为当前数据创建快照保护。",
+                        text = "⚠️ 恢复操作将完全覆盖当前的全局开关、应用规则与订阅源，并合并插件来源与已装插件记录。\n" +
+                            "系统会在覆盖前自动为当前数据创建快照保护。\n" +
+                            "插件二进制、发布者信任与宿主授权不在备份内：换机后缺失的插件需重新安装。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         lineHeight = 18.sp
@@ -508,16 +311,22 @@ fun AboutPage(
                             val result = repository.restoreBackup(currentPending.jsonStr)
                             isRestoring = false
                             pendingRestore = null
-                            result.onSuccess { r ->
-                                restoreWarnings = r.warnings
+                            result.onSuccess { restored ->
+                                restoreWarnings = restored.warnings
                                 Toast.makeText(
                                     context,
-                                    "✅ 配置已恢复：${r.appCount} 个应用、${r.customRuleCount} 条规则、${r.subscriptionCount} 个订阅",
+                                    "✅ 配置已恢复：${restored.appCount} 个应用、${restored.customRuleCount} 条规则、" +
+                                        "${restored.subscriptionCount} 个订阅" +
+                                        buildString {
+                                            if (restored.pluginSourceCount > 0) append("、${restored.pluginSourceCount} 个插件来源")
+                                            if (restored.installedPluginCount > 0) append("、${restored.installedPluginCount} 个已装插件记录")
+                                            if (restored.pendingPluginReinstall > 0) append("；${restored.pendingPluginReinstall} 个插件需重新安装")
+                                        },
                                     Toast.LENGTH_LONG
                                 ).show()
                                 onDataRestored()
-                            }.onFailure { e ->
-                                Toast.makeText(context, "❌ 恢复失败: ${e.message}", Toast.LENGTH_LONG).show()
+                            }.onFailure { error ->
+                                Toast.makeText(context, "❌ 恢复失败: ${error.message}", Toast.LENGTH_LONG).show()
                             }
                         }
                     },
@@ -559,13 +368,13 @@ fun AboutActionRow(
     title: String,
     subtitle: String? = null,
     badgeText: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -627,38 +436,5 @@ private fun openTelegramGroup(context: Context) {
                 Toast.makeText(context, "Telegram: $tgUrl", Toast.LENGTH_SHORT).show()
             }
         }
-    }
-}
-
-private fun openBrowser(context: Context, url: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Throwable) {
-        Toast.makeText(context, "无法调用系统浏览器打开: $url", Toast.LENGTH_SHORT).show()
-    }
-}
-
-@Composable
-fun AboutInfoRow(title: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

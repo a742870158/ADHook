@@ -15,7 +15,9 @@ data class ConsoleUiState(
     val snapshot: ConsoleSnapshot = ConsoleSnapshot(),
     val error: String? = null,
     val saving: Boolean = false,
-    val notice: String? = null
+    val notice: String? = null,
+    /** 用户下拉触发的刷新；与首次加载的 [loading] 分开，避免顶部加载指示重复出现。 */
+    val refreshing: Boolean = false
 )
 
 class ConsoleViewModel(
@@ -28,20 +30,33 @@ class ConsoleViewModel(
     private var refreshJob: Job? = null
     private var generation = 0L
 
-    fun refresh() {
+    fun refresh() = load(fromPull = false)
+
+    /** 下拉刷新入口：只驱动下拉指示，不点亮顶部加载转圈。 */
+    fun refreshFromPull() {
+        if (mutableState.value.refreshing) return
+        load(fromPull = true)
+    }
+
+    private fun load(fromPull: Boolean) {
         val request = ++generation
         refreshJob?.cancel()
-        mutableState.value = mutableState.value.copy(loading = true, error = null)
+        mutableState.value = mutableState.value.copy(
+            loading = if (fromPull) mutableState.value.loading else true,
+            refreshing = fromPull,
+            error = null
+        )
         refreshJob = scope.launch {
             try {
                 val loaded = repository.load()
-                if (request == generation) mutableState.value = ConsoleUiState(false, loaded,
-                    saving = mutableState.value.saving, notice = mutableState.value.notice)
+                if (request == generation) mutableState.value = ConsoleUiState(loading = false, loaded,
+                    saving = mutableState.value.saving, notice = mutableState.value.notice,
+                    refreshing = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 if (request == generation) mutableState.value = mutableState.value.copy(loading = false,
-                    error = failure.message ?: "数据加载失败，请重试")
+                    refreshing = false, error = failure.message ?: "数据加载失败，请重试")
             }
         }
     }
@@ -50,7 +65,7 @@ class ConsoleViewModel(
         if (mutableState.value.saving) return
         ++generation
         refreshJob?.cancel()
-        mutableState.value = mutableState.value.copy(loading = false, saving = true, error = null)
+        mutableState.value = mutableState.value.copy(loading = false, refreshing = false, saving = true, error = null)
         scope.launch {
             try {
                 if (repository.setSdkEnabled(sdk, enabled)) refresh()

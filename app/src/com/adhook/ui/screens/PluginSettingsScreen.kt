@@ -21,8 +21,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.adhook.plugin.PluginSourceStore
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
 
@@ -183,7 +181,7 @@ private fun MarketSourceCard(
     onRefresh: () -> Unit,
     onDelete: () -> Unit
 ) {
-    AdCard(contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 10.dp)) {
+    AdCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             AdIconBox(icon = Icons.Default.Storefront)
             Spacer(Modifier.width(12.dp))
@@ -196,7 +194,7 @@ private fun MarketSourceCard(
             }
             Switch(checked = source.enabled, onCheckedChange = onToggle, enabled = !busy)
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
@@ -222,10 +220,9 @@ private fun MarketSourceCard(
                 enabled = !busy,
                 onClick = onDelete
             )
-            // Switch 的轨道在本行内容右缘内仍有视觉内缩，补同宽尾部间距才能让删除图标右缘对齐。
-            Spacer(Modifier.width(18.dp))
         }
         if (source.lastError.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
             Text("最近错误：${source.lastError}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error)
         }
@@ -254,59 +251,4 @@ private fun SourceActionButton(
             modifier = Modifier.size(20.dp)
         )
     }
-}
-
-@Composable
-private fun AddSourceDialog(
-    busy: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit
-) {
-    var url by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    val validUrl = PluginSourceStore.isValidUrl(url.trim())
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("添加市场镜像源") },
-        text = {
-            Column {
-                Text(
-                    "输入插件市场索引 JSON 的 http/https 直链。来源添加后会立即尝试获取一次索引。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("https://example.com/adhook/market.json", fontSize = 12.sp) },
-                    singleLine = true,
-                    isError = url.isNotBlank() && !validUrl
-                )
-                if (url.isNotBlank() && !validUrl) {
-                    Text("地址无效：仅支持无用户信息的 http/https 地址",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error)
-                }
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(128) },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("来源名称（可选）", fontSize = 12.sp) },
-                    singleLine = true
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = validUrl && !busy,
-                onClick = { onConfirm(url.trim(), name.trim()) }
-            ) { Text("添加并获取索引") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
-        }
-    )
 }

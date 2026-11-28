@@ -39,7 +39,9 @@ data class PluginUiState(
     /** Currently opened installed-plugin detail; README is loaded lazily. */
     val detail: PluginDetailUi? = null,
     val detailLoading: Boolean = false,
-    val detailError: String? = null
+    val detailError: String? = null,
+    /** 安装/卸载成功后自增，供外壳刷新依赖插件目录的应用列表。 */
+    val catalogRevision: Long = 0L
 )
 
 class PluginViewModel(
@@ -242,7 +244,12 @@ class PluginViewModel(
                 result.fold(
                     onSuccess = {
                         clearPending()
-                        update { it.copy(message = "插件安装成功；已运行的目标应用需强退重开生效") }
+                        update {
+                            it.copy(
+                                message = "插件安装成功；已运行的目标应用需强退重开生效",
+                                catalogRevision = it.catalogRevision + 1
+                            )
+                        }
                         refreshAll()
                     },
                     onFailure = { failure ->
@@ -271,7 +278,12 @@ class PluginViewModel(
 
     fun uninstall(id: String) = action {
         if (repository.uninstall(id)) {
-            update { it.copy(message = "插件已卸载；已运行的目标应用需强退重开，已保存的用户规则不受影响") }
+            update {
+                it.copy(
+                    message = "插件已卸载；已运行的目标应用需强退重开，已保存的用户规则不受影响",
+                    catalogRevision = it.catalogRevision + 1
+                )
+            }
             refreshAll()
         } else {
             update { it.copy(error = "卸载失败：安装记录异常或插件文件无法删除") }
