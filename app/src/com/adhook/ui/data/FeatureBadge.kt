@@ -13,5 +13,5 @@ fun featureBadge(enabled: Boolean, count: Int?, registration: String?, implement
     registration == "DISABLED" -> FeatureBadge("待重启应用")
     count != null -> FeatureBadge("已拦截 ${count.coerceAtLeast(0)}")
     registration == "OK" -> FeatureBadge("已注册 · 未采集")
-    else -> FeatureBadge("未上报")
+    else -> FeatureBadge("暂未触发")
 }

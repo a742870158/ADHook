@@ -78,7 +78,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 - SDK 成功 Method/Constructor 才去重，缺类/失败可重试；解壳 callback/宿主注册部分失败不永远吞 loader/包。回归必须走实际入口，不测试已退役辅助类来冒充生产覆盖。
 - 开关显式 canonical 优先，其次已登记旧别名；shared 安装组按子 feature 独立门控，兼容包按实际包使用配置/授权/统计。未实现功能保持未实现/偏好，不初始化假命中。
 - 列表过滤按提交后真实移除量、同 View 同 owner 租约幂等计数；绑定/回收/规则编辑或停用只释放本 owner，不恢复其它规则仍控制的 View。
-- 最近各进程会话快照不是终身累计；每包最多 8 个固定进程槽，各槽替换、跨槽饱和相加，受 256 应用、16Ki 输入、128 字段和 UID 频率预算。容量裁剪/旧裸快照/未采集/未上报在控制台分别显示。
+- 最近各进程会话快照不是终身累计；每包最多 8 个固定进程槽，各槽替换、跨槽饱和相加，受 256 应用、16Ki 输入、128 字段和 UID 频率预算。容量裁剪/旧裸快照/未采集/暂未触发在控制台分别显示。
 - [LatestStatsDelivery](<../app/src/com/adhook/core/LatestStatsDelivery.java>) 尾批/ACK/退避只为有界可靠遥测，短命进程或 Provider 不可用仍可能丢数，不能退回无鉴权广播。
 
 ## 配置、订阅与恢复

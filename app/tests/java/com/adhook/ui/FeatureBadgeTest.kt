@@ -6,7 +6,7 @@ import org.junit.Test
 
 class FeatureBadgeTest {
     @Test fun absentCountersAreNotFabricatedZerosOrProofOfEffectiveness() {
-        assertEquals("未上报", featureBadge(true, null, null).text)
+        assertEquals("暂未触发", featureBadge(true, null, null).text)
         assertEquals("已注册 · 未采集", featureBadge(true, null, "OK").text)
         assertEquals("已拦截 0", featureBadge(true, 0, "OK").text)
         assertEquals("已拦截 12", featureBadge(true, 12, "OK").text)
