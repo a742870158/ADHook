@@ -44,6 +44,18 @@ class UpdateCheckerFlowTest {
             }
             return condition()
         }
+        /**
+         * 等 caller 队列里出现任务，但**不执行**它（取到后放回队列）。
+         *
+         * 用于精确停在“续体已恢复、交付尚未发生”的窗口；若在这里执行任务，
+         * 结果就会提前交付给调用者，后面的取消断言失去意义。
+         */
+        fun awaitPending(timeoutMs: Long): Boolean {
+            if (queue.isNotEmpty()) return true
+            val pending = queue.poll(timeoutMs, TimeUnit.MILLISECONDS) ?: return false
+            queue.add(pending)
+            return true
+        }
     }
     @Test fun onlyVerifiedMetadataAndReceiptOverloadsRemainInTheCompiledApi() {
         // Kotlin Result is an inline class: public JVM names carry a compiler-generated '-' suffix.
@@ -60,21 +72,17 @@ class UpdateCheckerFlowTest {
     @Test(timeout = 60_000) fun promptCancellationAfterResumeButBeforeCallerDeliveryDiscardsReceipt() = runBlocking {
         val file = temporary.newFile(); Files.write(file.toPath(), byteArrayOf(1))
         val dispatcher = QueuedDispatcher(); val consumed = AtomicBoolean(); val discarded = CompletableDeferred<Unit>()
-        // 锚点：operation 返回值之前就已产出，续体恢复紧随其后由 IO 线程发起。
-        val produced = CompletableDeferred<Unit>()
         val job = launch(dispatcher) {
-            UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) {
-                produced.complete(Unit)
-                file
-            }.getOrThrow()
+            UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) { file }.getOrThrow()
             consumed.set(true)
         }
         // 第 1 个 Runnable 启动 caller 协程（进入 suspendCancellableCoroutine）；
         // 真实 IO 由 Dispatchers.IO 独立推进，不等 caller。
         dispatcher.next().run()
-        // 等结果产出。不假设恢复任务一定是第几个 Runnable，只等客观事实到达。
-        assertTrue("result must be produced", dispatcher.pumpUntil(5_000) { produced.isCompleted })
-        // 此刻取消：结果已产出但调用者尚未交付，取消必须经 onCancellation 丢弃产物。
+        // 等到“续体已恢复、交付任务已入队但尚未执行”——这正是用例名描述的窗口。
+        // 此时不能执行该任务，否则结果会提前交付，取消就测不到了。
+        assertTrue("resumed delivery must be pending", dispatcher.awaitPending(5_000))
+        // 在交付前取消：结果必须经 onCancellation 丢弃，而不是交给调用者。
         job.cancel()
         assertTrue("discard callback must run", dispatcher.pumpUntil(5_000) { discarded.isCompleted })
         assertFalse(consumed.get()); assertFalse(file.exists()); assertTrue(job.isCancelled)
