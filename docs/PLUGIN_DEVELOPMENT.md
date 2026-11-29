@@ -184,7 +184,7 @@ python -B -m unittest discover -s tools/tests -p 'test_plugin_package.py' -v
 
 ## 10. 设备 spike 清单（需用户明确授权）
 
-以下项目是插件运行时从“JVM/R8 可编译”进入“真实 LSPosed 可用”的阻塞门；未执行前不能宣称插件功能已在设备上可用。设备安装、强退、日志抓取和截图均需单独授权，命令不自动执行。
+以下项目是插件运行时从“JVM/R8 可编译”进入“真实 LSPosed 可用”的阻塞门；未执行前不能宣称插件功能已在设备上可用。设备安装、强退、日志抓取和截图均需单独授权，命令不自动执行；卡点与需要人工操作的步骤按 [AGENTS](<../AGENTS.md>)「人工在环协作」先提问、再等待。
 
 1. 确认目标设备已安装并启用 ADHook、LSPosed 版本支持 API101 且暴露 remote files/preferences 能力（console 插件页会显示服务状态；模块日志应出现 `PluginBootstrap` 相关诊断而不是静默跳过）。
 2. 用本地测试发布者密钥构建一个试点插件（`build --sign` + `verify`），在 ADHook 插件页“本地导入”安装；首次信任需展示完整发布者指纹。

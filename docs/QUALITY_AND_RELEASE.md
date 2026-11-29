@@ -38,7 +38,7 @@ Windows 使用 `.\gradlew.bat`。`verifyPluginAbiMapping` 依赖 `assembleReleas
 - 插件包门禁：`tools/plugin_package.py verify` 重新校验 zip/manifest/sha256/ECDSA 签名；`python -m unittest discover -s tools/tests` 覆盖打包/签名/索引/ABI 校验工具。
 - 插件 SDK 资产（`adhook-plugin-api-<abi>.jar`、`adhook-test-classes-<version>.jar`，并为 test-classes 提供稳定别名 `adhook-test-classes.jar`）由 `:app:pluginApiJar` / `:app:baseTestClassesJar` 产生，属于构建产物而非 APK 内容；发布时单独上传并记录 ABI/版本，不能拿旧 SDK 冒充当前 ABI。
 - [离线工具测试](<../tools/tests/>) mock 网络、git/gh、Gradle、账号/签名配置；失败测试不得真发布或读取生产秘密。
-- Lint 错误中止；保留具体 Xposed 场景的精确豁免，警告按反射资源、API 行为、性能/弃用分类。不能全局关 Lint，不能把 R8 当 Lint。
+- Lint 错误中止并按 [AGENTS](<../AGENTS.md>)「人工在环协作」汇报，不擅自跳过；保留具体 Xposed 场景的精确豁免，警告按反射资源、API 行为、性能/弃用分类。不能全局关 Lint，不能把 R8 当 Lint。
 
 ## 本地正式签名构建与设备验证
 
@@ -55,7 +55,7 @@ python tools/verify_apk_signature.py --apk app/build/outputs/apk/release/app-rel
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-本地构建只用于测试、Lint、ABI 与设备验证，不产出也不上传 Release 资产；发布仍只走 Tag 工作流。若设备已安装应用与本地证书不一致，停止并核对，不卸载应用、不清数据、不用 debug 包覆盖。
+本地构建只用于测试、Lint、ABI 与设备验证，不产出也不上传 Release 资产；发布仍只走 Tag 工作流。若设备已安装应用与本地证书不一致，按 [AGENTS](<../AGENTS.md>)「人工在环协作」停下核对，不卸载应用、不清数据、不用 debug 包覆盖。
 
 ## 构建与发布
 
@@ -111,5 +111,5 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 - [Quality Gates](<../.github/workflows/quality.yml>) 不读生产 Secrets；[Release](<../.github/workflows/release.yml>) 针对同一不可变 Tag 在门禁成功后进入 `release` 环境，先验证 built APK 再复制 dist，上传草稿验证完成后才发布。两者显式安装 platform36/Build-Tools36。
 - [发布器](<../tools/github_release.py>)不覆盖已有 Tag/附件，不强推失败版本。网络/git/gh/签名/附件失败非零，草稿存在不是成功。
-- 授权 HTTP 仅标准 GitHub HTTPS authority，拒绝重定向、非标准端口/用户信息 URL；恢复失败发布现场需人工明确批准，不自动强推同名 Tag。
+- 授权 HTTP 仅标准 GitHub HTTPS authority，拒绝重定向、非标准端口/用户信息 URL；恢复失败发布现场需人工明确批准（按 [AGENTS](<../AGENTS.md>)「人工在环协作」），不自动强推同名 Tag。
 - 工作流引用 release 环境不证明远端保护已配置；负责人仍须配置审批/Secrets。本地通过不等于远端 CI/发布/安装/真机；交付保留报告、dump 和旧产物，不自动清场。
