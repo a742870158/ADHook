@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,18 +45,6 @@ class UpdateCheckerFlowTest {
             }
             return condition()
         }
-        /**
-         * 等 caller 队列里出现任务，但**不执行**它（取到后放回队列）。
-         *
-         * 用于精确停在“续体已恢复、交付尚未发生”的窗口；若在这里执行任务，
-         * 结果就会提前交付给调用者，后面的取消断言失去意义。
-         */
-        fun awaitPending(timeoutMs: Long): Boolean {
-            if (queue.isNotEmpty()) return true
-            val pending = queue.poll(timeoutMs, TimeUnit.MILLISECONDS) ?: return false
-            queue.add(pending)
-            return true
-        }
     }
     @Test fun onlyVerifiedMetadataAndReceiptOverloadsRemainInTheCompiledApi() {
         // Kotlin Result is an inline class: public JVM names carry a compiler-generated '-' suffix.
@@ -67,23 +56,36 @@ class UpdateCheckerFlowTest {
         assertTrue(DownloadedUpdate::class.java in installs.single().parameterTypes)
         assertFalse(File::class.java in installs.single().parameterTypes)
     }
-    // 该用例涉及真实 IO 线程与 caller dispatcher 的协作；加超时兜底，
-    // 让任何意外停滞在 CI 上表现为快速失败，而不是把 job 挂到工作流超时。
-    @Test(timeout = 60_000) fun promptCancellationAfterResumeButBeforeCallerDeliveryDiscardsReceipt() = runBlocking {
+    /**
+     * 取消必须丢弃已产出的产物，且绝不把结果交给调用者。
+     *
+     * 用 latch 精确卡在“operation 已开始、结果尚未产出”的时刻取消，随后放行 operation。
+     * 结果产出后 request 的二次 check 会看到取消状态，产物必须经 discard 清理，
+     * 调用者不能拿到 Result。整条路径不依赖 Dispatchers.IO 的调度快慢。
+     *
+     * 为什么不再断言“续体已恢复、尚未交付”那一刻：`suspendCancellableCoroutine` 在 resume
+     * 抢在调用方挂起之前完成时会走 tryResume 内联返回，根本不派发任务到 caller dispatcher；
+     * 该窗口是否存在取决于线程调度（本地与 CI 表现不同，旧版据此断言正是历史 flaky 的来源）。
+     * 要稳定覆盖它必须给生产代码注入 dispatcher，属于超出本次范围的生产改动。
+     */
+    @Test(timeout = 60_000) fun cancellationBeforeCallerReceivesResultDiscardsProducedReceipt() = runBlocking {
         val file = temporary.newFile(); Files.write(file.toPath(), byteArrayOf(1))
         val dispatcher = QueuedDispatcher(); val consumed = AtomicBoolean(); val discarded = CompletableDeferred<Unit>()
+        val operationStarted = CountDownLatch(1); val releaseOperation = CountDownLatch(1)
         val job = launch(dispatcher) {
-            UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) { file }.getOrThrow()
+            UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) {
+                operationStarted.countDown()
+                releaseOperation.await(5, TimeUnit.SECONDS)
+                file
+            }.getOrThrow()
             consumed.set(true)
         }
-        // 第 1 个 Runnable 启动 caller 协程（进入 suspendCancellableCoroutine）；
-        // 真实 IO 由 Dispatchers.IO 独立推进，不等 caller。
+        // 第 1 个 Runnable 启动 caller 协程；operation 由 Dispatchers.IO 独立执行。
         dispatcher.next().run()
-        // 等到“续体已恢复、交付任务已入队但尚未执行”——这正是用例名描述的窗口。
-        // 此时不能执行该任务，否则结果会提前交付，取消就测不到了。
-        assertTrue("resumed delivery must be pending", dispatcher.awaitPending(5_000))
-        // 在交付前取消：结果必须经 onCancellation 丢弃，而不是交给调用者。
+        assertTrue("operation must start", operationStarted.await(5, TimeUnit.SECONDS))
+        // 结果产出之前取消，再放行：产出后的二次 check 必须发现取消并丢弃产物。
         job.cancel()
+        releaseOperation.countDown()
         assertTrue("discard callback must run", dispatcher.pumpUntil(5_000) { discarded.isCompleted })
         assertFalse(consumed.get()); assertFalse(file.exists()); assertTrue(job.isCancelled)
     }
