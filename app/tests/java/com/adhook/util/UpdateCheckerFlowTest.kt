@@ -2,6 +2,8 @@ package com.adhook.util
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -72,7 +74,10 @@ class UpdateCheckerFlowTest {
         val file = temporary.newFile(); Files.write(file.toPath(), byteArrayOf(1))
         val dispatcher = QueuedDispatcher(); val consumed = AtomicBoolean(); val discarded = CompletableDeferred<Unit>()
         val operationStarted = CountDownLatch(1); val releaseOperation = CountDownLatch(1)
-        val job = launch(dispatcher) {
+        // 被测协程放在独立 scope：不让 runBlocking 等待它，避免“取消恢复任务留在队列里
+        // 没人执行”时把整个用例拖到 JUnit 超时（CI 上已复现过）。
+        val scope = CoroutineScope(dispatcher)
+        val job = scope.launch {
             UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) {
                 operationStarted.countDown()
                 releaseOperation.await(5, TimeUnit.SECONDS)
@@ -87,6 +92,9 @@ class UpdateCheckerFlowTest {
         job.cancel()
         releaseOperation.countDown()
         assertTrue("discard callback must run", dispatcher.pumpUntil(5_000) { discarded.isCompleted })
+        // 顺带把取消恢复任务泵完，保证不在队列里留下半执行状态（有界，不影响结论）。
+        dispatcher.pumpUntil(5_000) { job.isCompleted }
+        scope.cancel()
         assertFalse(consumed.get()); assertFalse(file.exists()); assertTrue(job.isCancelled)
     }
     @Test fun tamperedOwnedFileFailsBeforeAnyInstallerOrPermissionIntentCanBeOpened() = runBlocking {
