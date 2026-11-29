@@ -4,7 +4,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +28,22 @@ class UpdateCheckerFlowTest {
         val queue = LinkedBlockingQueue<Runnable>()
         override fun dispatch(context: CoroutineContext, block: Runnable) { queue.add(block) }
         fun next(): Runnable = queue.poll(5, TimeUnit.SECONDS) ?: error("caller dispatch missing")
+        /**
+         * 逐个执行 caller 派发的任务，直到 [condition] 成立或用完 [timeoutMs]。
+         *
+         * 不能写成 `withTimeout { while (...) { queue.poll(...) } }`：循环体内是阻塞取任务，
+         * 协程不让出时 withTimeout 的取消永远送不进来，条件若一直不成立就是死循环。
+         * 这里用显式截止时间保证一定有界返回。
+         */
+        fun pumpUntil(timeoutMs: Long, condition: () -> Boolean): Boolean {
+            val deadline = System.nanoTime() + timeoutMs * 1_000_000
+            while (System.nanoTime() < deadline) {
+                if (condition()) return true
+                val block = queue.poll(20, TimeUnit.MILLISECONDS) ?: continue
+                block.run()
+            }
+            return condition()
+        }
     }
     @Test fun onlyVerifiedMetadataAndReceiptOverloadsRemainInTheCompiledApi() {
         // Kotlin Result is an inline class: public JVM names carry a compiler-generated '-' suffix.
@@ -40,7 +55,9 @@ class UpdateCheckerFlowTest {
         assertTrue(DownloadedUpdate::class.java in installs.single().parameterTypes)
         assertFalse(File::class.java in installs.single().parameterTypes)
     }
-    @Test fun promptCancellationAfterResumeButBeforeCallerDeliveryDiscardsReceipt() = runBlocking {
+    // 该用例涉及真实 IO 线程与 caller dispatcher 的协作；加超时兜底，
+    // 让任何意外停滞在 CI 上表现为快速失败，而不是把 job 挂到工作流超时。
+    @Test(timeout = 60_000) fun promptCancellationAfterResumeButBeforeCallerDeliveryDiscardsReceipt() = runBlocking {
         val file = temporary.newFile(); Files.write(file.toPath(), byteArrayOf(1))
         val dispatcher = QueuedDispatcher(); val consumed = AtomicBoolean(); val discarded = CompletableDeferred<Unit>()
         // 锚点：operation 返回值之前就已产出，续体恢复紧随其后由 IO 线程发起。
@@ -52,19 +69,14 @@ class UpdateCheckerFlowTest {
             }.getOrThrow()
             consumed.set(true)
         }
-        // 第 1 个 Runnable 启动 caller 协程（进入 suspendCancellableCoroutine）。
+        // 第 1 个 Runnable 启动 caller 协程（进入 suspendCancellableCoroutine）；
+        // 真实 IO 由 Dispatchers.IO 独立推进，不等 caller。
         dispatcher.next().run()
-        // 等真实 IO 线程完成 operation：此后续体恢复任务会被派回 caller。
-        withTimeout(5000) { produced.await() }
-        // 取消发生在“结果已产出、调用者尚未收到”的窗口内。这里不假设队列里有多少个
-        // Runnable，逐个执行直到 onCancellation 里的 discard 真正被触发。
+        // 等结果产出。不假设恢复任务一定是第几个 Runnable，只等客观事实到达。
+        assertTrue("result must be produced", dispatcher.pumpUntil(5_000) { produced.isCompleted })
+        // 此刻取消：结果已产出但调用者尚未交付，取消必须经 onCancellation 丢弃产物。
         job.cancel()
-        withTimeout(5000) {
-            while (!discarded.isCompleted) {
-                val block = dispatcher.queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
-                block.run()
-            }
-        }
+        assertTrue("discard callback must run", dispatcher.pumpUntil(5_000) { discarded.isCompleted })
         assertFalse(consumed.get()); assertFalse(file.exists()); assertTrue(job.isCancelled)
     }
     @Test fun tamperedOwnedFileFailsBeforeAnyInstallerOrPermissionIntentCanBeOpened() = runBlocking {
