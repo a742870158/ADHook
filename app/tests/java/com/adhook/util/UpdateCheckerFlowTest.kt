@@ -43,14 +43,28 @@ class UpdateCheckerFlowTest {
     @Test fun promptCancellationAfterResumeButBeforeCallerDeliveryDiscardsReceipt() = runBlocking {
         val file = temporary.newFile(); Files.write(file.toPath(), byteArrayOf(1))
         val dispatcher = QueuedDispatcher(); val consumed = AtomicBoolean(); val discarded = CompletableDeferred<Unit>()
+        // 锚点：operation 返回值之前就已产出，续体恢复紧随其后由 IO 线程发起。
+        val produced = CompletableDeferred<Unit>()
         val job = launch(dispatcher) {
-            UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) { file }.getOrThrow()
+            UpdateChecker.request(20_000, discard = { value: File -> value.delete(); discarded.complete(Unit) }) {
+                produced.complete(Unit)
+                file
+            }.getOrThrow()
             consumed.set(true)
         }
-        dispatcher.next().run() // Starts production request; IO performs the operation independently.
-        val delivery = dispatcher.next() // Result is resumed, but the caller has not received it.
-        job.cancel(); delivery.run()
-        withTimeout(5000) { discarded.await() }
+        // 第 1 个 Runnable 启动 caller 协程（进入 suspendCancellableCoroutine）。
+        dispatcher.next().run()
+        // 等真实 IO 线程完成 operation：此后续体恢复任务会被派回 caller。
+        withTimeout(5000) { produced.await() }
+        // 取消发生在“结果已产出、调用者尚未收到”的窗口内。这里不假设队列里有多少个
+        // Runnable，逐个执行直到 onCancellation 里的 discard 真正被触发。
+        job.cancel()
+        withTimeout(5000) {
+            while (!discarded.isCompleted) {
+                val block = dispatcher.queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                block.run()
+            }
+        }
         assertFalse(consumed.get()); assertFalse(file.exists()); assertTrue(job.isCancelled)
     }
     @Test fun tamperedOwnedFileFailsBeforeAnyInstallerOrPermissionIntentCanBeOpened() = runBlocking {
