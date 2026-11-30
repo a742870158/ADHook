@@ -160,30 +160,52 @@ public final class RemoteConfigPublisher {
         };
     }
 
+    interface RemoteService {
+        int apiVersion();
+        long frameworkProperties();
+        SharedPreferences remotePreferences(String group);
+    }
+
+    private static final class XposedRemoteService implements RemoteService {
+        private final XposedService service;
+        XposedRemoteService(XposedService service) { this.service = service; }
+        @Override public int apiVersion() { return service.getApiVersion(); }
+        @Override public long frameworkProperties() { return service.getFrameworkProperties(); }
+        @Override public SharedPreferences remotePreferences(String group) {
+            return service.getRemotePreferences(group);
+        }
+    }
+
     private static void publishTo(XposedService service, ServiceState state, long version) {
         if (version != latestVersion || version != publication.desiredVersion
                 || SERVICES.get(service) != state || state.attempts >= 4) return;
         state.attempts++;
-        boolean retryable = true;
-        try {
-            if (service.getApiVersion() < 101
-                    || (service.getFrameworkProperties() & XposedService.PROP_CAP_REMOTE) == 0) {
-                state.error = "REMOTE_UNSUPPORTED";
-                retryable = false;
-            } else if (commitPreferences(service.getRemotePreferences("adhook_config"), latestConfig, latestLaunch)) {
-                state.acknowledgedVersion = version;
-                state.error = null;
-                retryable = false;
-            } else {
-                state.error = "COMMIT_FAILED";
-            }
-        } catch (RuntimeException error) {
-            state.error = "SERVICE_ERROR:" + error.getClass().getSimpleName();
-        }
+        String error = publishOnce(service == null ? null : new XposedRemoteService(service), latestConfig, latestLaunch);
+        boolean retryable = error != null && !"REMOTE_UNSUPPORTED".equals(error);
+        state.error = error;
+        if (error == null) state.acknowledgedVersion = version;
         updateAcknowledgement(version);
         long delay = retryDelayAfterAttempt(state.attempts);
         if (retryable && delay >= 0L) {
             state.retry = IO.schedule(() -> publishTo(service, state, version), delay, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * Capability flags are advisory on some API101 framework builds that omit PROP_CAP_REMOTE while
+     * still exposing working RemotePreferences; actual remote operations decide availability.
+     */
+    static String publishOnce(RemoteService service, String config, String launch) {
+        if (service == null) return "SERVICE_UNAVAILABLE";
+        try {
+            if (service.apiVersion() < 101) return "REMOTE_UNSUPPORTED";
+            SharedPreferences preferences = service.remotePreferences("adhook_config");
+            if (preferences == null) return "REMOTE_UNSUPPORTED";
+            return commitPreferences(preferences, config, launch) ? null : "COMMIT_FAILED";
+        } catch (UnsupportedOperationException unsupported) {
+            return "REMOTE_UNSUPPORTED";
+        } catch (RuntimeException error) {
+            return "SERVICE_ERROR:" + error.getClass().getSimpleName();
         }
     }
 

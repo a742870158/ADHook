@@ -37,7 +37,12 @@ public final class PluginBootstrap {
     private static volatile XposedModule module;
     private static volatile boolean tableRead;
     private static volatile PluginRuntimeTable table;
+    interface DexReader {
+        byte[] read(String name);
+    }
+
     private static volatile PluginDexLoader dexLoader = new PluginDexLoader.InMemory();
+    private static volatile DexReader dexReader = PluginBootstrap::readRemoteDex;
     private static volatile String unavailableReason;
 
     private PluginBootstrap() {}
@@ -109,7 +114,7 @@ public final class PluginBootstrap {
                 + '|' + System.identityHashCode(host.classLoader);
         if (!ATTEMPTED.add(key)) return LoadResult.LOADED;
         try {
-            byte[] dex = readDex(route.dexName);
+            byte[] dex = dexReader.read(route.dexName);
             if (dex == null) {
                 ATTEMPTED.remove(key);
                 return LoadResult.FAILED_BEFORE_ENTRY;
@@ -133,14 +138,15 @@ public final class PluginBootstrap {
                 ATTEMPTED.remove(key);
                 return LoadResult.FAILED_BEFORE_ENTRY;
             }
+            // Configure host catalog and primary remap before getFeatures() registers aliases.
+            FeatureGuard.setCurrentPackage(host.packageName);
+            FeatureGuard.configureHost(host.packageName, primaryOf(route, host.packageName),
+                    processName == null ? host.processName : processName, featureMetas(route));
             // Feature aliases are registered by the entry; manifest features stay the UI/registration source.
             try { hook.getFeatures(); }
             catch (Throwable aliasesFailed) {
                 AdHookLog.w(TAG + "plugin feature alias registration failed; manifest features remain authoritative");
             }
-            FeatureGuard.setCurrentPackage(host.packageName);
-            FeatureGuard.configureHost(host.packageName, primaryOf(route, host.packageName),
-                    processName == null ? host.processName : processName, featureMetas(route));
             try {
                 hook.install(host);
             } catch (Throwable entryFailure) {
@@ -164,6 +170,10 @@ public final class PluginBootstrap {
         dexLoader = loader == null ? new PluginDexLoader.InMemory() : loader;
     }
 
+    static void setDexReaderForTests(DexReader reader) {
+        dexReader = reader == null ? PluginBootstrap::readRemoteDex : reader;
+    }
+
     static void resetForTests() {
         ATTEMPTED.clear();
         DIAGNOSED.clear();
@@ -172,6 +182,7 @@ public final class PluginBootstrap {
         unavailableReason = null;
         module = null;
         dexLoader = new PluginDexLoader.InMemory();
+        dexReader = PluginBootstrap::readRemoteDex;
     }
 
     private static PluginRuntimeTable snapshot() {
@@ -259,7 +270,7 @@ public final class PluginBootstrap {
         return result;
     }
 
-    private static byte[] readDex(String name) {
+    private static byte[] readRemoteDex(String name) {
         if (name == null || name.isEmpty()) return null;
         XposedModule current = module;
         if (current == null) return null;

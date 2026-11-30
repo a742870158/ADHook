@@ -39,7 +39,7 @@ authorName=社区维护者
 
 # 选填
 authorUrl=https://example.com/maintainer
-minBaseVersionCode=30000000
+minBaseVersionCode=29900000
 assets=assets/config.json;assets/rules
 readme=README.md
 summary=市场列表摘要（缺省取 description 前 200 字符）
@@ -63,7 +63,6 @@ python tools/plugin_package.py keygen --out-dir dist/keys
 python tools/plugin_package.py build --source plugins/xhs/src \
   --plugin-properties plugins/xhs/plugin.properties \
   --out dist --plugin-api sdk/adhook-plugin-api-2.jar \
-  --feature-classpath build/test-classes.jar \
   --private-key dist/keys/plugin-private.pem --sign
 
 # 3) 只读校验（布局/清单/哈希/签名，不联网）
@@ -80,7 +79,7 @@ python tools/plugin_package.py features --plugin-api sdk/adhook-plugin-api-2.jar
 
 `build` 输出 `dist/<id>-<version>.zip` 与同名 `<name>.json` 发布元数据（市场索引的输入）；不带 `--sign` 只产出未签名包，`verify` 会拒绝它，不得发布。`--min-base-version-code` 可覆盖 `plugin.properties` 中的值。`index` 的 `--zip-url-base` 可选：给出后 `zipUrl` 生成该绝对基路径下的 URL（用于 GitHub Release 资产），缺省保持 `plugins/<file>` 相对路径。
 
-**`--feature-classpath`（可重复，`build` 与 `features` 都支持）**：`plugin-api` jar 按 ABI 签名闭包裁剪，入口类执行 `getFeatures()` 时可能链接到未保留的底座实现/匿名/内部类（例如 `FeatureGuard` 调用的实现 helper），导致提取失败。该参数为提取器追加运行时类路径（jar 或目录，与 `plugin-api`、`android.jar`、编译产物一起），只影响构建期反射，不进入发布包或签名。可从底座 Release 下载稳定别名 `adhook-test-classes.jar`（或版本化 `adhook-test-classes-<version>.jar`）；不传时保持旧行为（仅 `plugin-api`）。
+**`--feature-classpath`（可选，可重复，`build` 与 `features` 都支持）**：`FeatureGuard` 等 ABI 2 内部匿名/辅助类已解耦为独立辅助类，常规仅调用 `FeatureGuard.registerAlias` 的 `getFeatures()` 只传 `plugin-api` jar 即可完成提取；若自定义插件入口在 `getFeatures()` 中额外引用了非公开实现类，可通过该参数追加运行时类路径（jar 或目录，可传入底座 Release 中的 `adhook-test-classes.jar`），只影响构建期反射，不进入发布包或签名。
 
 ## 4. 密钥管理
 
@@ -93,14 +92,14 @@ python tools/plugin_package.py features --plugin-api sdk/adhook-plugin-api-2.jar
 ## 5. 插件 ABI 与底座版本
 
 - 插件只依赖底座发布的插件 API（`plugin-api` jar）与 Android SDK，不依赖底座内部实现类。
-- `plugin.json.abi` 当前为 `1`；`minBaseVersionCode` 声明所需底座最低版本，底座低于该值拒绝安装/加载。
-- 底座通过 `tools/plugin_abi.py` 从种子类生成 ABI keep/allowlist，只统计 public/protected 成员；release 必须通过 `verifyPluginAbiSurface` 与 `verifyPluginAbiMapping`。禁止 `com.adhook.**` 全包 keep。破坏插件链接签名的变更必须提升 `PLUGIN_ABI`，让旧插件安全禁用而不是崩溃。
+- `plugin.json.abi` 当前为 `2`；`minBaseVersionCode` 声明所需底座最低版本，底座低于该值拒绝安装/加载。
+- 底座通过 `tools/plugin_abi.py` 从种子类生成 ABI keep/allowlist 与 `tools/plugin_abi_signatures.txt` 签名快照，只统计 public/protected 成员；release 必须通过 `verifyPluginAbiSurface` 与 `verifyPluginAbiMapping`。禁止 `com.adhook.**` 全包 keep。破坏插件链接签名的变更必须提升 `PLUGIN_ABI`，让旧插件安全禁用而不是崩溃。
 - 插件项目可用 `sdk.properties` 固定底座来源，CI 据此下载 `plugin-api`/测试类：
 
 ```properties
 base.repo=https://github.com/<owner>/ADHook
 abi=2
-base-version=30000000
+base-version=29900000
 plugin-api-url=https://github.com/<owner>/ADHook/releases/download/<tag>/adhook-plugin-api-2.jar
 plugin-api-sha256=
 test-classes-url=https://github.com/<owner>/ADHook/releases/latest/download/adhook-test-classes.jar
@@ -134,7 +133,7 @@ URL 仍是占位（`example.com`、`<...>`、`SET-ME`、`TODO` 或空值）时�
 1. **一仓多包**：全仓共用一份 `sdk/`、`tools/` 与发布者密钥；单包构建可用 `--plugin-properties` 指向目标插件；插件之间不能互相 import。
 2. 每个插件独立 `version`/`versionCode`；新增插件只递增它自己的版本号，并同步宿主文档与项目内 catalog。
 3. 分支/PR 修改后在本地 `build --sign` + `verify`，提交 `plugin.properties`、`src/`、`docs/`；不提交 `dist/`、密钥或 zip。
-4. CI：静态门禁 → 插件清单预检 → SDK 摘要校验 → `sdk.properties` 配置校验 → JVM 测试 → 全量 `build --sign`（密钥来自 Secret，`--feature-classpath` 用 test-classes jar）→ 逐个 `verify` → `index` artifact（**不发布**）。
+4. CI：静态门禁 → 插件清单预检 → SDK 摘要校验 → `sdk.properties` 配置校验 → JVM 测试 → 全量 `build --sign`（密钥来自 Secret）→ 逐个 `verify` → `index` artifact（**不发布**）。
 5. 发布由维护者显式执行：把 zip + 同名 json 放进商店站点/仓库并重建索引；发布工作流失败时不得上传旧包冒充新产物，不覆盖已发布版本/资产。
 
 ## 7. 测试

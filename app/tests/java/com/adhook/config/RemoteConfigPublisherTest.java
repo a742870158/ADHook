@@ -122,4 +122,40 @@ public class RemoteConfigPublisherTest {
         assertFalse(HookRuntimeSnapshot.parseLaunch(stored.getString(HookLaunchSnapshot.KEY, null))
                 .apps.get(app.getPackageName()).isFeatureEnabled("native_splash", true));
     }
+
+    @Test public void publishesWhenApi101OmitsAdvisoryRemoteCapabilityBit() {
+        SharedPreferences stored = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("remote-advisory-cap-test", Context.MODE_PRIVATE);
+        stored.edit().clear().commit();
+        RemoteConfigPublisher.RemoteService noCapBit = new RemoteConfigPublisher.RemoteService() {
+            @Override public int apiVersion() { return 101; }
+            @Override public long frameworkProperties() { return 0L; }
+            @Override public SharedPreferences remotePreferences(String group) {
+                assertEquals("adhook_config", group);
+                return stored;
+            }
+        };
+        assertNull(RemoteConfigPublisher.publishOnce(noCapBit, "{\"updated_at\":1}", "{\"version\":2}"));
+        assertEquals("{\"updated_at\":1}", stored.getString("config_json", null));
+
+        RemoteConfigPublisher.RemoteService unsupported = new RemoteConfigPublisher.RemoteService() {
+            @Override public int apiVersion() { return 101; }
+            @Override public long frameworkProperties() { return 0L; }
+            @Override public SharedPreferences remotePreferences(String group) {
+                throw new UnsupportedOperationException("no remote prefs");
+            }
+        };
+        assertEquals("REMOTE_UNSUPPORTED",
+                RemoteConfigPublisher.publishOnce(unsupported, "{}", "{}"));
+
+        RemoteConfigPublisher.RemoteService oldApi = new RemoteConfigPublisher.RemoteService() {
+            @Override public int apiVersion() { return 100; }
+            @Override public long frameworkProperties() { return -1L; }
+            @Override public SharedPreferences remotePreferences(String group) {
+                return stored;
+            }
+        };
+        assertEquals("REMOTE_UNSUPPORTED",
+                RemoteConfigPublisher.publishOnce(oldApi, "{}", "{}"));
+    }
 }

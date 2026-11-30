@@ -270,9 +270,15 @@ def plugin_runtime_errors(root: Path) -> list[str]:
         if len(directives) < 20:
             errors.append("Host-plugin ABI keep file is unexpectedly small")
         for directive in directives:
-            if not re.fullmatch(r"-keep (?:class|interface) com\.adhook\.[A-Za-z0-9_.$]+ \{ public \*; \}", directive):
+            if not re.fullmatch(
+                r"-keep (?:class|interface) com\.adhook\.[A-Za-z0-9_.$]+ \{ public \*;(?: protected \*;|) \}",
+                directive,
+            ):
                 errors.append("Host-plugin ABI keep must be an exact class rule, not a wildcard: " + directive)
                 break
+    signatures = root / "tools/plugin_abi_signatures.txt"
+    if not signatures.is_file():
+        errors.append("Host-plugin ABI signatures file is missing: tools/plugin_abi_signatures.txt")
     if not allowlist.is_file():
         errors.append("Host-plugin ABI allowlist is missing: tools/plugin_abi_allowlist.txt")
     else:

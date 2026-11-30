@@ -94,6 +94,8 @@ jobs:
           umask 077
           mkdir -p "$(dirname "$KEYSTORE_FILE")"
           printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+      - name: Export deterministic tag commit timestamp
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Build and verify the signed release
         run: |
           chmod +x gradlew

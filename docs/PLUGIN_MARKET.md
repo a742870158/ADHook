@@ -24,7 +24,7 @@
         "version": "1.4.0",
         "versionCode": 10400,
         "abi": 2,
-        "minBaseVersionCode": 30000000,
+        "minBaseVersionCode": 29900000,
         "zipUrl": "plugins/com.adhook.plugin.xhs-1.4.0.zip",
         "sha256": "<zip 文件 sha256>",
         "size": 123456,
@@ -68,7 +68,7 @@
 - 索引与 zip 只允许 `http`/`https`；`http` 仅在用户显式接受非安全镜像时使用，不得从 https 自动降级到 http。
 - URL 不得内嵌凭据（`user:pass@`）、空白、控制字符；索引 URL 不得含 query/fragment。
 - `zipUrl` 解析规则：相对引用按**索引 URL**用标准 URL 解析（等价 `java.net.URL(base, ref)`）；相对引用不得以 `/`、`//` 开头，不得含空段、`.`、`..` 段或 fragment（与 `PluginConstants.isValidRelativeReference` 一致）。绝对 `zipUrl` 允许跨源（例如索引托管在 GitHub Pages、zip 放在 GitHub Release 资产域），但必须为 http/https、无用户信息与 fragment。无论是否同源，安装前都必须通过 sha256 + 发布者签名校验，且客户端不得向 zip 域发送用户凭据。
-- 重定向：只接受同源 http/https 重定向（建议上限 3 次），跨源/非 http(s)/含用户信息的重定向一律拒绝；TLS 证书校验不可关闭。
+- 重定向：索引下载（`downloadIndex`）只接受同源 http/https 重定向（上限 5 次）；zip 下载（`downloadZip`）除同源重定向外，仅额外放行从 `https://github.com/<owner>/<repo>/releases/download/...` 或 `/releases/latest/download/...` 到 GitHub 官方 Release 资产域名（`objects.githubusercontent.com/github-production-release-asset-*` 与 `release-assets.githubusercontent.com/github-production-release-asset/*`）的纯 HTTPS 3xx 跳转；其余跨源、https→http 降级、非 http(s) 或含用户信息的重定向一律拒绝，且 TLS 证书校验不可关闭。
 - **不内置默认镜像**：市场镜像 base URL 只能由用户显式配置或由用户导入的索引提供；客户端不得硬编码第三方镜像，也不得在失败时静默切换镜像。
 - 生成工具默认输出 `plugins/<file>` 相对 `zipUrl`（要求 `index.json` 与 `plugins/` 同基路径），可用 `index --zip-url-base <绝对基路径>` 生成绝对 URL。
 
@@ -114,4 +114,4 @@
 - 索引 schema 1 没有吊销列表/过期时间；撤回依赖索引更新与用户动作，不保证已安装设备即时生效。
 - ECDSA 签名随机化导致同源构建的签名 zip sha256 不同；每次发布都必须重新生成索引，不能复用旧 sha256。
 - TOFU 是每设备/每安装状态；清除应用数据或重装会丢失钉扎，需要重新信任。
-- 跨源 zip 托管（Pages 索引 + Release 资产）扩大下载域，客户端必须保持“不发送凭据 + 强制 sha256/签名校验”，且不得跟随跨源重定向。
+- 跨源 zip 托管（Pages 索引 + Release 资产）扩大下载域，客户端必须保持“不发送凭据 + 强制 sha256/签名校验”；`downloadIndex` 禁止跨源重定向，`downloadZip` 仅受限放行 `github.com` Release 到上述官方资产 CDN 的纯 HTTPS 重定向，拒绝其他跨源跳板。

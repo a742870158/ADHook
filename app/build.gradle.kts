@@ -162,10 +162,14 @@ tasks.matching { it.name == "validateSigningRelease" }
 tasks.matching { it.name == "assembleRelease" }
     .configureEach { dependsOn(validateReleaseCredentials) }
 
+val robolectricRepoUrl = providers.gradleProperty("robolectricRepoUrl")
+    .orElse(providers.environmentVariable("ADHOOK_ROBOLECTRIC_REPO_URL"))
+    .orElse("https://repo.maven.apache.org/maven2")
+
 tasks.withType<Test>().configureEach {
-    // Robolectric downloads its SDK jar lazily; use the same public mirror as Gradle
-    // dependencies so clean CI runners do not depend on Maven Central reachability.
-    systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
+    // Default to Maven Central for global CI reachability; local mirrors can override via
+    // -ProbolectricRepoUrl or ADHOOK_ROBOLECTRIC_REPO_URL.
+    systemProperty("robolectric.dependency.repo.url", robolectricRepoUrl.get())
     testLogging { events("failed", "skipped"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
@@ -198,6 +202,7 @@ fun resolvePython(): String =
     providers.environmentVariable("ADHOOK_PYTHON").orNull?.takeIf { it.isNotBlank() } ?: "python"
 
 val pluginAbiAllowlistFile = rootProject.file("tools/plugin_abi_allowlist.txt")
+val pluginAbiSignaturesFile = rootProject.file("tools/plugin_abi_signatures.txt")
 val pluginAbiClasses = pluginAbiAllowlistFile.takeIf { it.isFile }?.readLines()
     ?.map { it.trim() }?.filter { it.isNotEmpty() }?.map { it.replace('.', '/') + ".class" }.orEmpty()
 val compiledJavaClasses = layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes")
@@ -207,11 +212,12 @@ val compiledKotlinClasses = layout.buildDirectory.dir("tmp/kotlin-classes/debug"
 val pluginApiJar = tasks.register<Jar>("pluginApiJar") {
     group = "build"
     description = "Build adhook-plugin-api-2.jar for host-plugin compilation (never packaged in the APK)."
-    dependsOn("compileDebugJavaWithJavac")
+    dependsOn("compileDebugJavaWithJavac", "compileDebugKotlin")
     inputs.file(pluginAbiAllowlistFile)
     archiveFileName.set("adhook-plugin-api-2.jar")
     destinationDirectory.set(layout.buildDirectory.dir("plugin-sdk"))
     from(compiledJavaClasses) { include(pluginAbiClasses) }
+    from(compiledKotlinClasses) { include(pluginAbiClasses) }
     doFirst {
         check(pluginAbiClasses.isNotEmpty()) {
             "Plugin ABI allowlist is missing or empty: ${pluginAbiAllowlistFile.absolutePath}; run tools/plugin_abi.py generate"
@@ -230,13 +236,15 @@ val baseTestClassesJar = tasks.register<Jar>("baseTestClassesJar") {
     from(compiledKotlinClasses)
 }
 
-/** Fails when the checked-in ABI keep/allowlist no longer matches the compiled signatures. */
+/** Fails when the checked-in ABI keep/allowlist/signatures no longer match compiled classes. */
 val verifyPluginAbiSurface = tasks.register<Exec>("verifyPluginAbiSurface") {
     group = "verification"
     description = "Verify the checked-in host-plugin ABI surface against compiled production classes."
     dependsOn("compileDebugJavaWithJavac", "compileDebugKotlin")
     inputs.dir(compiledJavaClasses)
-    inputs.file(rootProject.file("tools/plugin_abi_allowlist.txt"))
+    inputs.dir(compiledKotlinClasses)
+    inputs.file(pluginAbiAllowlistFile)
+    inputs.file(pluginAbiSignaturesFile)
     inputs.file(rootProject.file("app/plugin-abi-keep.pro"))
     workingDir(rootProject.projectDir)
     commandLine(resolvePython(), rootProject.file("tools/plugin_abi.py").absolutePath, "check",
@@ -244,18 +252,20 @@ val verifyPluginAbiSurface = tasks.register<Exec>("verifyPluginAbiSurface") {
         "--classes-dir", compiledKotlinClasses.get().asFile.absolutePath)
 }
 
-/** Fails when release R8 renamed or removed a host-plugin ABI class. */
+/** Fails when release R8 renamed or removed a host-plugin ABI class or public/protected member. */
 val verifyPluginAbiMapping = tasks.register<Exec>("verifyPluginAbiMapping") {
     group = "verification"
-    description = "Verify release R8 mapping keeps every host-plugin ABI class name unchanged."
+    description = "Verify release R8 mapping keeps every host-plugin ABI class and member name unchanged."
     dependsOn("assembleRelease")
     val mapping = layout.buildDirectory.file("outputs/mapping/release/mapping.txt")
     inputs.file(mapping)
-    inputs.file(rootProject.file("tools/plugin_abi_allowlist.txt"))
+    inputs.file(pluginAbiAllowlistFile)
+    inputs.file(pluginAbiSignaturesFile)
     workingDir(rootProject.projectDir)
     doFirst {
         check(mapping.get().asFile.isFile) { "Expected R8 mapping is missing: ${mapping.get().asFile.name}" }
     }
     commandLine(resolvePython(), rootProject.file("tools/plugin_abi.py").absolutePath, "check-mapping",
-        "--mapping", mapping.get().asFile.absolutePath)
+        "--mapping", mapping.get().asFile.absolutePath,
+        "--signatures", pluginAbiSignaturesFile.absolutePath)
 }

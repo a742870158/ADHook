@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 data class PluginUiState(
     val installed: List<PluginInstallUi> = emptyList(),
     val storeWarnings: List<String> = emptyList(),
+    val canRestoreBackup: Boolean = false,
     val sources: List<MarketSourceUi> = emptyList(),
     val market: MarketSnapshot = MarketSnapshot(),
     val publicationState: PluginArtifactPublisher.State? = null,
@@ -67,6 +68,7 @@ class PluginViewModel(
             try {
                 val installed = repository.installed()
                 val warnings = repository.storeWarnings()
+                val canRestoreBackup = repository.canRestorePluginStoreBackup()
                 val sources = repository.sources()
                 val market = repository.market(forceRefresh = false)
                 val publication = repository.publicationState()
@@ -77,6 +79,7 @@ class PluginViewModel(
                             loading = false,
                             installed = installed,
                             storeWarnings = warnings,
+                            canRestoreBackup = canRestoreBackup,
                             sources = sources,
                             market = market,
                             publicationState = publication,
@@ -296,6 +299,34 @@ class PluginViewModel(
             refreshAll()
         } else {
             update { it.copy(error = "遗忘发布者失败：信任记录异常") }
+        }
+    }
+
+    fun restoreStoreBackup() = action {
+        if (repository.restorePluginStoreFromBackup()) {
+            update {
+                it.copy(
+                    message = "已从备份恢复插件安装记录",
+                    catalogRevision = it.catalogRevision + 1
+                )
+            }
+            refreshAll()
+        } else {
+            update { it.copy(error = "备份不可用或同样损坏，无法自动恢复") }
+        }
+    }
+
+    fun resetUnhealthyStores() = action {
+        if (repository.resetUnhealthyStores()) {
+            update {
+                it.copy(
+                    message = "已重置异常的插件记录（原损坏副本已保留在应用私有目录）",
+                    catalogRevision = it.catalogRevision + 1
+                )
+            }
+            refreshAll()
+        } else {
+            update { it.copy(error = "重置异常插件记录失败，请检查存储空间") }
         }
     }
 

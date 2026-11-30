@@ -25,8 +25,18 @@ public class PluginBootstrapTest {
 
     private static final String DEX_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
-    @After public void reset() {
+    @After public void reset() throws Exception {
         PluginBootstrap.resetForTests();
+        for (String name : new String[]{"sCurrentPackage", "sPrimaryPackage", "sProcessName"}) {
+            java.lang.reflect.Field field = FeatureGuard.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(null, null);
+        }
+        for (String name : new String[]{"ALIASES", "PREFIX_ALIASES", "DEFAULTS", "CATALOG_PRIMARY"}) {
+            java.lang.reflect.Field field = FeatureGuard.class.getDeclaredField(name);
+            field.setAccessible(true);
+            ((java.util.Map<?, ?>) field.get(null)).clear();
+        }
     }
 
     private static InstalledPlugin plugin(String packageName, List<String> processes) {
@@ -88,8 +98,10 @@ public class PluginBootstrapTest {
         assertEquals("alpha_feature", features.get(0).getId());
         assertEquals("特性", features.get(0).getName());
         assertFalse(features.get(0).isDefaultEnabled());
-        assertEquals("com.example.host", PluginBootstrap.primaryOf(
+        assertEquals("fallback", PluginBootstrap.primaryOf(
                 table.routes("com.example.host").get(0), "fallback"));
+        assertEquals("com.example.host", PluginBootstrap.primaryOf(
+                table.routes("com.example.host").get(0), "com.example.host"));
     }
 
     @Test public void missingRemoteModuleNeverLoadsAndNeverThrows() {
@@ -100,6 +112,42 @@ public class PluginBootstrapTest {
                 PluginBootstrap.load(route, host, "com.example.host"));
         assertEquals(PluginBootstrap.LoadResult.UNELIGIBLE,
                 PluginBootstrap.load(null, host, "com.example.host"));
+    }
+
+    public static final class VariantAliasHook implements HostHook {
+        static final String PRIMARY = "com.example.primary";
+        static final String VARIANT = "com.example.variant";
+        @Override public boolean supports(String packageName) {
+            return PRIMARY.equals(packageName) || VARIANT.equals(packageName);
+        }
+        @Override public String getPackageName() { return PRIMARY; }
+        @Override public String getAppName() { return "VariantHost"; }
+        @Override public List<FeatureMeta> getFeatures() {
+            FeatureGuard.registerAlias(PRIMARY, "alpha_feature", "legacy_alpha");
+            return List.of(new FeatureMeta("alpha_feature", "特性", "", false, true));
+        }
+        @Override public void install(HostContext context) { }
+    }
+
+    @Test public void loadConfiguresVariantPrimaryBeforeEntryRegistersAliases() {
+        byte[] dex = "variant-dex".getBytes(StandardCharsets.UTF_8);
+        String sha = PluginBootstrap.sha256Hex(dex);
+        PluginTarget target = new PluginTarget(VariantAliasHook.VARIANT, "变体宿主",
+                VariantAliasHook.PRIMARY, List.of());
+        InstalledPlugin installed = new InstalledPlugin("com.adhook.plugin.variant", "测试插件", "1.0.0", 1,
+                PluginConstants.PLUGIN_ABI, 1, VariantAliasHook.class.getName(), "作者", "描述",
+                List.of(target), List.of(new PluginFeature("alpha_feature", "特性", "", false, true)),
+                "local", 1L, "0".repeat(32), "0".repeat(64), "b".repeat(64), sha, "{}");
+        PluginRuntimeTable.Route route = table(installed).routes(VariantAliasHook.VARIANT).get(0);
+        PluginBootstrap.setDexReaderForTests(ignored -> dex);
+        PluginBootstrap.setDexLoaderForTests((bytes, parent) -> parent);
+        HostContext host = new HostContext(VariantAliasHook.VARIANT, VariantAliasHook.VARIANT,
+                PluginBootstrapTest.class.getClassLoader(), null, true);
+
+        assertEquals(PluginBootstrap.LoadResult.LOADED,
+                PluginBootstrap.load(route, host, VariantAliasHook.VARIANT));
+        assertEquals("alpha_feature",
+                FeatureGuard.canonicalFeatureId(VariantAliasHook.VARIANT, "legacy_alpha"));
     }
 
     @Test public void sha256HelperMatchesKnownVector() {

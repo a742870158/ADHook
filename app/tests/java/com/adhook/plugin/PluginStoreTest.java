@@ -115,6 +115,29 @@ public class PluginStoreTest {
         assertTrue(reloaded.getLoadWarning() != null);
         assertFalse(reloaded.upsert(PluginTestFixtures.installedUnsigned("com.example.aa", 1,
                 "com.example.target1")));
+
+        assertTrue(reloaded.hasBackup());
+        assertTrue(reloaded.restoreFromBackup());
+        assertTrue(reloaded.isHealthy());
+        assertNull(reloaded.getLoadWarning());
+        assertTrue(reloaded.upsert(PluginTestFixtures.installedUnsigned("com.example.aa", 1,
+                "com.example.target1")));
+    }
+
+    @Test public void resetUnhealthyRecoversWhilePreservingForensicCopies() throws Exception {
+        PluginFiles.ensureDirectory(pluginsDirectory);
+        PluginFiles.writeAtomically(new File(pluginsDirectory, "installed.json"), "{broken");
+        PluginFiles.writeAtomically(new File(pluginsDirectory, "installed.json.bak"), "{broken-bak");
+        PluginStore store = store();
+        assertFalse(store.isHealthy());
+        assertFalse(store.restoreFromBackup());
+        assertTrue(store.resetUnhealthy());
+        assertTrue(store.isHealthy());
+        assertNull(store.getLoadWarning());
+        assertTrue(store.upsert(PluginTestFixtures.installedUnsigned("com.example.recovered", 1,
+                "com.example.target")));
+        File[] preserved = pluginsDirectory.listFiles((dir, name) -> name.contains(".corrupt"));
+        assertTrue(preserved != null && preserved.length >= 2);
     }
 
     @Test public void duplicateIdsIncludingInvalidEntriesAreRejectedAsCorruption() throws Exception {

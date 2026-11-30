@@ -130,7 +130,7 @@ public class PluginArtifactPublisherTest {
         assertNotNull(PluginRuntimeTable.parse(payload.table));
 
         List<InstalledPlugin> many = new ArrayList<>();
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 48; i++) {
             many.add(PluginTestFixtures.installedWithFeatures("com.example.big" + i, 1,
                     "com.example.bigtarget" + i, PluginConstants.MAX_FEATURES, 400));
         }
@@ -150,6 +150,7 @@ public class PluginArtifactPublisherTest {
         boolean failWrite;
         boolean omitWrittenFromList;
         boolean failCommit;
+        String committedTable;
         String[] extraRemoteFiles = new String[0];
 
         @Override public int apiVersion() { return apiVersion; }
@@ -178,7 +179,12 @@ public class PluginArtifactPublisherTest {
 
         @Override public boolean commitPreferences(String table, long generation) {
             operations.add("commit:" + generation);
+            if (!failCommit) committedTable = table;
             return !failCommit;
+        }
+
+        @Override public String readCommittedTable() {
+            return committedTable;
         }
     }
 
@@ -240,6 +246,36 @@ public class PluginArtifactPublisherTest {
         FakeRemote remote = new FakeRemote();
         assertNull(PluginArtifactPublisher.publishToService(remote, Map.of(), "{\"packages\":{}}", 7L));
         assertTrue(remote.operations.contains("commit:7"));
+    }
+
+    @Test public void skipsRewritingExistingDexAndIdempotentStartupCommit() {
+        InstalledPlugin plugin = PluginTestFixtures.installed("com.example.aa", 1, TARGET);
+        byte[] dex = PluginTestFixtures.sampleDex("com.example.aa:1");
+        PluginArtifactPublisher.PublishPayload first = PluginArtifactPublisher.preparePayloadWith(
+                List.of(plugin), 10L, ignored -> dex);
+        String dexName = first.dexFiles.keySet().iterator().next();
+
+        FakeRemote remote = new FakeRemote();
+        assertNull(PluginArtifactPublisher.publishToService(remote, first.dexFiles, first.table, 10L));
+        assertEquals(List.of("write:" + dexName, "commit:10"), remote.operations);
+
+        // Cold-start republication with identical packages and existing remote dex does zero writes/commits.
+        remote.operations.clear();
+        PluginArtifactPublisher.PublishPayload second = PluginArtifactPublisher.preparePayloadWith(
+                List.of(plugin), 20L, ignored -> dex);
+        assertNull(PluginArtifactPublisher.publishToService(remote, second.dexFiles, second.table, 20L));
+        assertTrue(remote.operations.isEmpty());
+
+        // Adding a second plugin fails on writing the second dex, leaving the first remote dex untouched.
+        InstalledPlugin pluginB = PluginTestFixtures.installed("com.example.bb", 1, "com.example.target2");
+        PluginArtifactPublisher.PublishPayload combined = PluginArtifactPublisher.preparePayloadWith(
+                List.of(plugin, pluginB), 30L, p -> PluginTestFixtures.sampleDex(p.getId() + ":1"));
+        assertNull(combined.error);
+        remote.failWrite = true;
+        assertEquals("REMOTE_WRITE_FAILED",
+                PluginArtifactPublisher.publishToService(remote, combined.dexFiles, combined.table, 30L));
+        assertFalse(remote.operations.contains("write:" + dexName));
+        assertTrue(remote.deleted.isEmpty());
     }
 
     @Test public void payloadTableRoundTripsThroughJsonText() throws Exception {

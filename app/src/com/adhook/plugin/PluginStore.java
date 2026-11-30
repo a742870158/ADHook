@@ -102,9 +102,63 @@ public class PluginStore {
 
     public synchronized boolean isHealthy() { return healthy; }
 
+    public synchronized boolean hasBackup() { return backup.isFile(); }
+
     public synchronized int count() { return plugins.size(); }
 
     public synchronized String getLoadWarning() { return loadWarning; }
+
+    /**
+     * Explicit user recovery: restores {@code installed.json} from a valid {@code installed.json.bak}
+     * without deleting any preserved {@code .corrupt} forensic copy.
+     */
+    public synchronized boolean restoreFromBackup() {
+        if (!backup.isFile()) return false;
+        try {
+            List<InstalledPlugin> parsed = parseCatalogue(PluginFiles.readText(backup, MAX_STORE_BYTES));
+            List<InstalledPlugin> previous = new ArrayList<>(plugins);
+            boolean wasHealthy = healthy;
+            String previousWarning = loadWarning;
+            plugins.clear();
+            plugins.addAll(parsed);
+            healthy = true;
+            loadWarning = null;
+            if (save()) return true;
+            plugins.clear();
+            plugins.addAll(previous);
+            healthy = wasHealthy;
+            loadWarning = previousWarning;
+            return false;
+        } catch (Exception invalidBackup) {
+            return false;
+        }
+    }
+
+    /**
+     * Explicit user recovery: resets an unhealthy catalogue to empty while preserving any existing
+     * {@code installed.json.bak} as a {@code .corrupt} sibling so no recovery data is silently lost.
+     */
+    public synchronized boolean resetUnhealthy() {
+        if (healthy) return true;
+        if (backup.isFile()) {
+            try {
+                File preservedBak = PluginFiles.uniqueSibling(backup, ".corrupt");
+                java.nio.file.Files.move(backup.toPath(), preservedBak.toPath());
+            } catch (Exception failure) {
+                return false;
+            }
+        }
+        List<InstalledPlugin> previous = new ArrayList<>(plugins);
+        String previousWarning = loadWarning;
+        plugins.clear();
+        healthy = true;
+        loadWarning = null;
+        if (save()) return true;
+        plugins.addAll(previous);
+        healthy = false;
+        loadWarning = previousWarning;
+        return false;
+    }
 
     /** Test-only hook so suites do not share a cached store across temporary file directories. */
     static void resetForTests() {
@@ -120,27 +174,7 @@ public class PluginStore {
             return;
         }
         try {
-            String text = PluginFiles.readText(file, MAX_STORE_BYTES);
-            JSONObject root = new JSONObject(text);
-            if (!(root.opt("schema") instanceof Number)
-                    || ((Number) root.opt("schema")).intValue() != SCHEMA_VERSION) {
-                throw new IllegalArgumentException("schema");
-            }
-            Object rawPlugins = root.opt("plugins");
-            if (!(rawPlugins instanceof JSONArray)) throw new IllegalArgumentException("plugins");
-            JSONArray array = (JSONArray) rawPlugins;
-            if (array.length() > PluginConstants.MAX_PLUGINS) throw new IllegalArgumentException("limit");
-            Set<String> ids = new LinkedHashSet<>();
-            List<InstalledPlugin> parsed = new ArrayList<>(array.length());
-            for (int i = 0; i < array.length(); i++) {
-                Object raw = array.opt(i);
-                if (!(raw instanceof JSONObject)) throw new IllegalArgumentException("entry");
-                InstalledPlugin plugin = InstalledPlugin.fromJson((JSONObject) raw);
-                if (plugin == null) throw new IllegalArgumentException("entry");
-                if (!ids.add(plugin.getId())) throw new IllegalArgumentException("duplicate");
-                parsed.add(plugin);
-            }
-            plugins.addAll(parsed);
+            plugins.addAll(parseCatalogue(PluginFiles.readText(file, MAX_STORE_BYTES)));
         } catch (Exception malformed) {
             healthy = false;
             plugins.clear();
@@ -149,6 +183,29 @@ public class PluginStore {
                     ? "插件安装记录损坏，已保留损坏副本并暂停写入；请恢复备份或由用户显式清理"
                     : "插件安装记录损坏，损坏副本保留失败；已暂停写入";
         }
+    }
+
+    private static List<InstalledPlugin> parseCatalogue(String text) throws org.json.JSONException {
+        JSONObject root = new JSONObject(text);
+        if (!(root.opt("schema") instanceof Number)
+                || ((Number) root.opt("schema")).intValue() != SCHEMA_VERSION) {
+            throw new IllegalArgumentException("schema");
+        }
+        Object rawPlugins = root.opt("plugins");
+        if (!(rawPlugins instanceof JSONArray)) throw new IllegalArgumentException("plugins");
+        JSONArray array = (JSONArray) rawPlugins;
+        if (array.length() > PluginConstants.MAX_PLUGINS) throw new IllegalArgumentException("limit");
+        Set<String> ids = new LinkedHashSet<>();
+        List<InstalledPlugin> parsed = new ArrayList<>(array.length());
+        for (int i = 0; i < array.length(); i++) {
+            Object raw = array.opt(i);
+            if (!(raw instanceof JSONObject)) throw new IllegalArgumentException("entry");
+            InstalledPlugin plugin = InstalledPlugin.fromJson((JSONObject) raw);
+            if (plugin == null) throw new IllegalArgumentException("entry");
+            if (!ids.add(plugin.getId())) throw new IllegalArgumentException("duplicate");
+            parsed.add(plugin);
+        }
+        return parsed;
     }
 
     private boolean preserveCorruptCopy() {

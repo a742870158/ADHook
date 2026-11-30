@@ -72,6 +72,22 @@ public final class PluginFeature {
         return json;
     }
 
+    /**
+     * Slim wire form for {@link PluginRuntimeTable}: omits host-unused long descriptions and
+     * default booleans while staying 100% parse-compatible with {@link #fromJson(JSONObject)}.
+     */
+    public JSONObject toRuntimeJson() {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("id", id);
+            json.put("name", name);
+            if (!implemented) json.put("implemented", false);
+        } catch (org.json.JSONException ignored) {
+            // Validated non-null scalars.
+        }
+        return json;
+    }
+
     /** Plugin features always start disabled; the manifest default is display-only now. */
     public FeatureMeta toFeatureMeta() {
         return new FeatureMeta(id, name, description, false, implemented);

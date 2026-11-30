@@ -136,14 +136,22 @@ public class PluginRuntimeTableTest {
                 route -> route.put("dex", "p_0000000000000000_00000000.dex"))));
     }
 
-    @Test public void snapshotOverBudgetIsNotPublished() {
-        List<InstalledPlugin> plugins = new ArrayList<>();
+    @Test public void snapshotCompactsDescriptionsWhileRejectingOverBudgetTables() {
+        List<InstalledPlugin> twelveHeavy = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
-            plugins.add(PluginTestFixtures.installedWithFeatures("com.example.big" + i, 1,
+            twelveHeavy.add(PluginTestFixtures.installedWithFeatures("com.example.big" + i, 1,
                     "com.example.bigtarget" + i, PluginConstants.MAX_FEATURES, 400));
         }
-        String json = PluginRuntimeTable.build(plugins, 1L);
-        assertNull(json);
+        String compactJson = PluginRuntimeTable.build(twelveHeavy, 1L);
+        assertNotNull("Slimmed runtime routes must fit 12 max-feature plugins", compactJson);
+        assertNotNull(PluginRuntimeTable.parse(compactJson));
+
+        List<InstalledPlugin> overBudget = new ArrayList<>();
+        for (int i = 0; i < 48; i++) {
+            overBudget.add(PluginTestFixtures.installedWithFeatures("com.example.over" + i, 1,
+                    "com.example.overtarget" + i, PluginConstants.MAX_FEATURES, 400));
+        }
+        assertNull(PluginRuntimeTable.build(overBudget, 1L));
     }
 
     @Test public void emptyPluginListStillProducesAnEmptyButValidSnapshot() {

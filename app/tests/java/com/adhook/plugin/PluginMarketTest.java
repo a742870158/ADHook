@@ -335,6 +335,26 @@ public class PluginMarketTest {
                 "https://market.example/plugins/a.zip", payload.length, "not-a-hash"));
     }
 
+    @Test public void downloadZipFollowsOfficialGitHubReleaseCdnRedirectsOnly() throws Exception {
+        byte[] payload = "signed-zip-bytes".getBytes(StandardCharsets.UTF_8);
+        String sha = PluginTestFixtures.sha256(payload);
+        String ghUrl = "https://github.com/owner/repo/releases/download/v2.0.1/plugin.zip";
+        String cdnUrl = "https://objects.githubusercontent.com/github-production-release-asset-123/plugin.zip";
+
+        PluginMarketClient allowed = client(url -> url.toString().equals(ghUrl)
+                ? new FakeHttp(url, 302, new byte[0], cdnUrl)
+                : new FakeHttp(url, 200, payload, null));
+        assertArrayEquals(payload, allowed.downloadZip(ghUrl, payload.length, sha));
+
+        // Index downloads never follow cross-origin redirects even to GitHub CDN.
+        assertThrows(IOException.class, () -> allowed.downloadIndex(ghUrl));
+
+        // Arbitrary third-party redirects from GitHub Releases remain blocked.
+        PluginMarketClient blocked = client(url -> new FakeHttp(url, 302, new byte[0],
+                "https://evil.example/github-production-release-asset-123/plugin.zip"));
+        assertThrows(IOException.class, () -> blocked.downloadZip(ghUrl, payload.length, sha));
+    }
+
     @Test public void rejectsUnsupportedRequestUrls() {
         PluginMarketClient client = client(url -> new FakeHttp(url, 200, new byte[0], null));
         assertThrows(IOException.class, () -> client.downloadIndex("ftp://market.example/index.json"));

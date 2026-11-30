@@ -146,12 +146,15 @@ public final class PluginTrustStore {
      */
     public synchronized boolean clearAll() {
         Map<String, PinnedPublisher> previous = new LinkedHashMap<>(publishers);
+        String previousWarning = loadWarning;
         publishers.clear();
         boolean wasHealthy = healthy;
         healthy = true;
+        loadWarning = null;
         if (save()) return true;
         publishers.putAll(previous);
         healthy = wasHealthy;
+        loadWarning = previousWarning;
         return false;
     }
 

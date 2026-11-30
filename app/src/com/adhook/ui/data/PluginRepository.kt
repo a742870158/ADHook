@@ -254,6 +254,28 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
         warnings.distinct()
     }
 
+    suspend fun canRestorePluginStoreBackup(): Boolean = withContext(io) {
+        !pluginStore.isHealthy() && pluginStore.hasBackup()
+    }
+
+    suspend fun restorePluginStoreFromBackup(): Boolean = withContext(io) {
+        val restored = writes.withLock { pluginStore.restoreFromBackup() }
+        if (restored) PluginArtifactPublisher.requestPublish()
+        restored
+    }
+
+    suspend fun resetUnhealthyStores(): Boolean = withContext(io) {
+        val ok = writes.withLock {
+            var success = true
+            if (!pluginStore.isHealthy() && !pluginStore.resetUnhealthy()) success = false
+            if (!trustStore.isHealthy() && !trustStore.clearAll()) success = false
+            if (!sourceStore.isHealthy() && !sourceStore.clearAll()) success = false
+            success
+        }
+        if (ok) PluginArtifactPublisher.requestPublish()
+        ok
+    }
+
     suspend fun uninstall(id: String): Boolean = withContext(io) {
         val removed = writes.withLock { installer.uninstall(id) }
         if (removed) PluginArtifactPublisher.requestPublish()

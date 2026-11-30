@@ -29,7 +29,7 @@
   "version": "1.4.0",
   "versionCode": 10400,
   "abi": 2,
-  "minBaseVersionCode": 30000000,
+  "minBaseVersionCode": 29900000,
   "authorName": "社区维护者",
   "authorUrl": "https://example.com/maintainer",
   "description": "小红书去广告与体验增强插件",
@@ -63,7 +63,7 @@
 | `name` | 1–64 字符 |
 | `version` | `^[0-9][0-9A-Za-z._-]{0,63}$` |
 | `versionCode` | 正整数（≤2^31-1），升级必须递增 |
-| `abi` | 整数 `1`；插件 ABI 破坏性变更时提升 |
+| `abi` | 整数 `2`（与 `PluginConstants.PLUGIN_ABI` 一致）；插件 ABI 破坏性变更时提升 |
 | `minBaseVersionCode` | ≥0；底座版本低于该值时拒绝安装/加载 |
 | `authorName` | 1–128 字符，必填 |
 | `authorUrl` | 可选；必须是 http/https、无凭据 URL |
@@ -97,7 +97,7 @@ ABI 2 的宿主运行时只发布 `classes.dex` 与路由快照；`assets/**` �
 
 提取器 [PluginFeatureExtractor.java](<../tools/plugin-tools/PluginFeatureExtractor.java>) 在独立 `URLClassLoader` 中加载入口类；任何加载/实例化/调用失败或 id 非法、重复，都以非零退出并打印错误，绝不静默输出空数组。
 
-`plugin-api` jar 是按 ABI 签名闭包裁剪的：入口类执行 `getFeatures()` 时若调用 `FeatureGuard.registerAlias` 等底座实现，可能链接到未被裁剪保留的匿名/内部/实现类。因此提取器支持在 `plugin-api`、`android.jar`、编译产物之外追加**运行时类路径**（`build --feature-classpath JAR_OR_DIR` 可重复；`features` 子命令同名），缺省只使用 `plugin-api`。这是构建期工具参数，不进入 `plugin.json` 或签名范围；发布包只包含 `classes.dex`/`assets`。
+`plugin-api` jar 按 ABI 签名闭包裁剪（`FeatureGuard` 内部回调工厂已抽离到独立包级辅助类，因此 `getFeatures()` 内调用 `FeatureGuard.registerAlias` 等只依赖 ABI 2 `plugin-api` 即可独立完成提取）；若自定义入口在 `getFeatures()` 中额外链接到非公开实现/测试支持类，提取器仍支持在 `plugin-api`、`android.jar`、编译产物之外追加**运行时类路径**（`build --feature-classpath JAR_OR_DIR` 可重复；`features` 子命令同名），缺省只使用 `plugin-api`。这是构建期工具参数，不进入 `plugin.json` 或签名范围；发布包只包含 `classes.dex`/`assets`。
 
 ## 4. 签名规范
 
@@ -146,7 +146,7 @@ classes.dex <64 hex>
 ## 7. 与底座运行时 / remote 快照的关系（仅描述）
 
 - 底座安装器把所有已安装插件的 `classes.dex` 以确定性文件名写入框架 **remote files**，并把路由快照（下一条，不含原始 manifest/签名/公钥）写入独立 **remote preferences** 组 `adhook_plugins_v1`；宿主进程每进程最多读取一次，按体积预算加载，任何加载/哈希/ABI/entry 失败都 fail-open，不阻断底座通用 Hook。
-- 底座运行时自行生成快照 JSON（本工具不生成）：`{"schema":1,"abi":2,"generation":<long>,"updated_at":0,"packages":{"<pkg>":[{"id","name","versionCode","entry","dex","sha256","abi","minBaseVersionCode","primary","processes":[],"features":[{"id","name","description","defaultEnabled","implemented"}]}]}}`。其中 `dex` 文件名固定为 `p_<sha256(id + 十进制 versionCode) 前 16 hex>_<dexSha256 前 8 hex>.dex`；`primary`/`processes` 来自该包对应的 `targets` 项。
+- 底座运行时自行生成精简路由快照 JSON（本工具不生成）：`{"schema":1,"abi":2,"generation":<long>,"updated_at":0,"packages":{"<pkg>":[{"id","name","versionCode","entry","dex","sha256","abi","minBaseVersionCode","primary"?,"processes"?:[],"features"?:[{"id","name","implemented"?:false}]}]}}`。其中 `dex` 文件名固定为 `p_<sha256(id + 十进制 versionCode) 前 16 hex>_<dexSha256 前 8 hex>.dex`；`primary` 仅在非空且不等于当前包名时写入，`processes` / `features` 仅在非空时写入，`features[]` 使用 `PluginFeature.toRuntimeJson()` 省略宿主无需消费的长 `description` 与 `defaultEnabled`（同时解析器仍向后兼容完整字段与旧 `description`/`defaultEnabled`）。
 - 插件安装即默认启用，但不等于 LSPosed 作用域勾选，也不等于插件功能规则开启；插件功能默认关闭，需在应用详情逐个开启，作用域仍由用户在 LSPosed 中操作。
 - 发布顺序固定：先写 dex 并校验大小/哈希，再提交 remote prefs，最后清理旧文件；任一步失败保留旧发布。卸载不删除用户规则；更新/卸载对已运行宿主只在下次进程启动生效。
 

@@ -181,8 +181,9 @@ public final class FeatureGuard {
         return legacy != null ? legacy : defaultValue;
     }
 
+    /** Unknown/undeclared features fail open (false) so host methods run untouched unless opted in. */
     public static boolean isEnabled(String packageName, String featureId) {
-        return isEnabled(packageName, featureId, true);
+        return isEnabled(packageName, featureId, false);
     }
 
     public static boolean isEnabled(String packageName, String featureId, boolean fallback) {
@@ -289,22 +290,10 @@ public final class FeatureGuard {
     /** A constant result with a live feature gate; merely creating/registering this callback is not a hit. */
     public static HookCallback block(String packageName, String featureId, Object result) {
         track(packageName, featureId);
-        return new HookCallback() {
-            @Override protected void beforeHookedMethod(MethodHookParam param) {
-                if (!isEnabled(packageName, featureId)) return;
-                if (!(param.method instanceof java.lang.reflect.Method method)) return;
-                // A defensive guard, not a lifecycle bypass helper.
-                if ("onCreate".equals(method.getName())
-                        && android.app.Activity.class.isAssignableFrom(method.getDeclaringClass())) return;
-                Object value = blockResult(method.getReturnType(), result);
-                if (value == INCOMPATIBLE_RESULT) return;
-                param.setResult(value);
-                hit(canonicalFeatureId(packageName, featureId));
-            }
-        };
+        return FeatureGuardSupport.blockCallback(packageName, featureId, result);
     }
 
-    private static final Object INCOMPATIBLE_RESULT = new Object();
+    static final Object INCOMPATIBLE_RESULT = new Object();
 
     static Object blockResult(Class<?> type, Object requested) {
         if (type == void.class) return null;

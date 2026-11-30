@@ -138,6 +138,24 @@ public final class PluginSourceStore {
 
     public synchronized String getLoadWarning() { return loadWarning; }
 
+    /**
+     * Explicit user recovery for an unhealthy source store; corrupt copies already preserved during
+     * {@link #load()} remain untouched on disk.
+     */
+    public synchronized boolean clearAll() {
+        List<PluginMarketSource> previous = new ArrayList<>(sources);
+        String previousWarning = loadWarning;
+        boolean wasHealthy = healthy;
+        sources.clear();
+        healthy = true;
+        loadWarning = null;
+        if (save()) return true;
+        sources.addAll(previous);
+        healthy = wasHealthy;
+        loadWarning = previousWarning;
+        return false;
+    }
+
     /** Shared URL policy for sources, redirects and release URLs. */
     public static boolean isValidUrl(String value) {
         return PluginConstants.isValidHttpUrl(value);

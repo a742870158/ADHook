@@ -106,6 +106,7 @@ public final class PluginArtifactPublisher {
         boolean deleteRemoteFile(String name);
         boolean writeRemoteFile(String name, byte[] bytes);
         boolean commitPreferences(String table, long generation);
+        default String readCommittedTable() { return null; }
     }
 
     private static final class ServiceState {
@@ -249,26 +250,54 @@ public final class PluginArtifactPublisher {
             if (service.apiVersion() < 101) return "REMOTE_UNSUPPORTED";
             // Some LSPosed builds do not populate PROP_CAP_REMOTE even though remote prefs/files
             // work. Capability flags are advisory here: the actual remote operations decide.
+            String[] beforeFiles = service.listRemoteFiles();
+            if (beforeFiles == null) return "REMOTE_LIST_FAILED";
+            Set<String> existing = new HashSet<>(Arrays.asList(beforeFiles));
+            boolean wroteAnyDex = false;
             for (Map.Entry<String, byte[]> dex : dexFiles.entrySet()) {
+                // Dex file names embed pluginId + versionCode + sha256 prefix: never delete or
+                // rewrite an already-published remote dex file before the new commit succeeds.
+                if (existing.contains(dex.getKey())) continue;
                 if (!service.writeRemoteFile(dex.getKey(), dex.getValue())) {
                     return "REMOTE_WRITE_FAILED";
                 }
+                wroteAnyDex = true;
             }
-            String[] files = service.listRemoteFiles();
-            if (files == null) return "REMOTE_LIST_FAILED";
-            Set<String> listed = new HashSet<>(Arrays.asList(files));
+            String[] afterFiles = wroteAnyDex ? service.listRemoteFiles() : beforeFiles;
+            if (afterFiles == null) return "REMOTE_LIST_FAILED";
+            Set<String> listed = wroteAnyDex ? new HashSet<>(Arrays.asList(afterFiles)) : existing;
             for (String name : dexFiles.keySet()) {
                 if (!listed.contains(name)) return "REMOTE_WRITE_UNVERIFIED";
             }
+            Set<String> obsolete = obsoleteDexNames(dexFiles.keySet(), afterFiles);
+            if (!wroteAnyDex && obsolete.isEmpty() && samePublishedPackages(service.readCommittedTable(), table)) {
+                return null;
+            }
             if (!service.commitPreferences(table, generation)) return "COMMIT_FAILED";
             // Only after the new snapshot is committed may obsolete files be removed.
-            Set<String> obsolete = obsoleteDexNames(dexFiles.keySet(), service.listRemoteFiles());
             for (String name : obsolete) service.deleteRemoteFile(name);
             return null;
         } catch (UnsupportedOperationException unsupported) {
             return "REMOTE_UNSUPPORTED";
         } catch (RuntimeException failure) {
             return "SERVICE_ERROR:" + failure.getClass().getSimpleName();
+        }
+    }
+
+    static boolean samePublishedPackages(String committedTable, String desiredTable) {
+        if (committedTable == null || committedTable.isEmpty()
+                || desiredTable == null || desiredTable.isEmpty()) return false;
+        try {
+            org.json.JSONObject committed = new org.json.JSONObject(committedTable);
+            org.json.JSONObject desired = new org.json.JSONObject(desiredTable);
+            if (committed.optInt("schema", -1) != desired.optInt("schema", -2)
+                    || committed.optInt("abi", -1) != desired.optInt("abi", -2)) return false;
+            org.json.JSONObject committedPackages = committed.optJSONObject("packages");
+            org.json.JSONObject desiredPackages = desired.optJSONObject("packages");
+            if (committedPackages == null || desiredPackages == null) return false;
+            return committedPackages.toString().equals(desiredPackages.toString());
+        } catch (Exception malformed) {
+            return false;
         }
     }
 
@@ -509,6 +538,17 @@ public final class PluginArtifactPublisher {
                         .commit();
             } catch (RuntimeException failure) {
                 return false;
+            }
+        }
+
+        @Override public String readCommittedTable() {
+            try {
+                SharedPreferences preferences = service.getRemotePreferences(
+                        PluginConstants.REMOTE_PREFS_GROUP);
+                return preferences == null ? null
+                        : preferences.getString(PluginConstants.REMOTE_TABLE_KEY, null);
+            } catch (RuntimeException failure) {
+                return null;
             }
         }
     }

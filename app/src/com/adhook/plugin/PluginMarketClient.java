@@ -53,7 +53,7 @@ public final class PluginMarketClient {
     }
 
     public String downloadIndex(String url) throws IOException {
-        byte[] bytes = download(url, PluginConstants.MAX_INDEX_BYTES);
+        byte[] bytes = download(url, PluginConstants.MAX_INDEX_BYTES, false);
         try {
             return StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
@@ -71,7 +71,7 @@ public final class PluginMarketClient {
         if (!PluginConstants.isHexSha256(expectedSha256)) {
             throw new IOException("插件包摘要无效");
         }
-        byte[] bytes = download(url, PluginConstants.MAX_ZIP_BYTES);
+        byte[] bytes = download(url, PluginConstants.MAX_ZIP_BYTES, true);
         if (bytes.length != expectedSize) throw new IOException("插件包大小与索引不一致");
         if (!PluginFiles.sha256Hex(bytes).equalsIgnoreCase(expectedSha256)) {
             throw new IOException("插件包 SHA-256 与索引不一致");
@@ -79,7 +79,7 @@ public final class PluginMarketClient {
         return bytes;
     }
 
-    private byte[] download(String value, int maxBytes) throws IOException {
+    private byte[] download(String value, int maxBytes, boolean allowGitHubAssetRedirect) throws IOException {
         URL url = checkedUrl(value);
         if (IN_FLIGHT.incrementAndGet() > MAX_CONCURRENT) {
             IN_FLIGHT.decrementAndGet();
@@ -108,7 +108,8 @@ public final class PluginMarketClient {
                     String location = connection.getHeaderField("Location");
                     if (location == null || location.isEmpty()) throw new IOException("市场重定向缺少目标");
                     URL next = checkedUrl(new URL(url, location).toString());
-                    if (!sameOrigin(url, next)) {
+                    if (!sameOrigin(url, next)
+                            && !(allowGitHubAssetRedirect && isAllowedGitHubAssetRedirect(url, next))) {
                         throw new IOException("市场重定向改变来源，已拒绝");
                     }
                     disconnect(connection);
@@ -179,6 +180,33 @@ public final class PluginMarketClient {
         return first.getProtocol().equalsIgnoreCase(second.getProtocol())
                 && first.getHost().equalsIgnoreCase(second.getHost())
                 && effectivePort(first) == effectivePort(second);
+    }
+
+    /**
+     * Allows HTTPS-only redirects from a GitHub Release download URL to GitHub's official asset
+     * CDN domains; credentials are never attached and SHA-256 + ECDSA verification still run.
+     */
+    private static boolean isAllowedGitHubAssetRedirect(URL from, URL next) {
+        if (!"https".equalsIgnoreCase(from.getProtocol()) || !"https".equalsIgnoreCase(next.getProtocol())) {
+            return false;
+        }
+        if (effectivePort(from) != 443 || effectivePort(next) != 443) return false;
+        if (!"github.com".equalsIgnoreCase(from.getHost())) return false;
+        String fromPath = from.getPath();
+        if (fromPath == null || !fromPath.matches(
+                "^/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/releases/(?:download/[^/]+/[^/]+|latest/download/[^/]+)$")) {
+            return false;
+        }
+        String nextHost = next.getHost().toLowerCase(java.util.Locale.ROOT);
+        String nextPath = next.getPath();
+        if (nextPath == null) return false;
+        if ("objects.githubusercontent.com".equals(nextHost)) {
+            return nextPath.startsWith("/github-production-release-asset-");
+        }
+        if ("release-assets.githubusercontent.com".equals(nextHost)) {
+            return nextPath.startsWith("/github-production-release-asset/");
+        }
+        return false;
     }
 
     private static int effectivePort(URL url) {

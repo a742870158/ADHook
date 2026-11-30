@@ -129,7 +129,7 @@ public final class PluginRuntimeTable {
                     continue;
                 }
                 JSONArray features = new JSONArray();
-                for (PluginFeature feature : plugin.getFeatures()) features.put(feature.toJson());
+                for (PluginFeature feature : plugin.getFeatures()) features.put(feature.toRuntimeJson());
                 for (PluginTarget target : plugin.getTargets()) {
                     for (String packageName : target.coveredPackages()) {
                         if (!PluginConstants.isValidPackageName(packageName)
@@ -148,11 +148,18 @@ public final class PluginRuntimeTable {
                         route.put("sha256", dexSha);
                         route.put("abi", plugin.getAbi());
                         route.put("minBaseVersionCode", plugin.getMinBaseVersionCode());
-                        route.put("primary", target.getPrimary());
-                        JSONArray processes = new JSONArray();
-                        for (String process : target.getProcesses()) processes.put(process);
-                        route.put("processes", processes);
-                        route.put("features", features);
+                        String primary = target.getPrimary();
+                        if (primary != null && !primary.isEmpty() && !primary.equals(packageName)) {
+                            route.put("primary", primary);
+                        }
+                        if (!target.getProcesses().isEmpty()) {
+                            JSONArray processes = new JSONArray();
+                            for (String process : target.getProcesses()) processes.put(process);
+                            route.put("processes", processes);
+                        }
+                        if (features.length() > 0) {
+                            route.put("features", features);
+                        }
                         routesByPackage.computeIfAbsent(packageName, ignored -> new JSONArray())
                                 .put(route);
                     }

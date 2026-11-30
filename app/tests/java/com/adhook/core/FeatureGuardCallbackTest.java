@@ -85,6 +85,15 @@ public class FeatureGuardCallbackTest {
         assertTrue(guard.run("feature", () -> { }));
         assertFalse(FeatureGuard.isEnabled(PKG, "feature"));
         assertEquals(0, FeatureGuard.getHitCount("feature"));
+
+        // An existing AppConfig with Hook=true still fails open for undeclared/unknown feature IDs.
+        Client.config = new AppConfig(PKG);
+        Client.config.setHookEnabled(true);
+        assertFalse(FeatureGuard.isEnabled(PKG, "undeclared_internal_feature"));
+        HookCallback.MethodHookParam unknown = param(Methods.class.getMethod("load"));
+        invoke(FeatureGuard.block(PKG, "undeclared_internal_feature", false), unknown);
+        assertNull(unknown.getResult());
+        assertEquals(0, FeatureGuard.getHitCount("undeclared_internal_feature"));
     }
 
     @Test public void registrationAndCapabilityDeclarationNeverCountAsHits() {

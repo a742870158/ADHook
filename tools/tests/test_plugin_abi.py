@@ -86,6 +86,58 @@ class MappingCheckTest(unittest.TestCase):
             (directory / "allowlist.txt").write_text("com.adhook.core.AdHookLog\n", encoding="utf-8")
             self.assertEqual(self._run(directory), 1)
 
+    def test_renamed_public_or_protected_member_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / "allowlist.txt").write_text(
+                "com.adhook.runtime.HookReplacement\n", encoding="utf-8"
+            )
+            (directory / "signatures.txt").write_text(
+                "class com.adhook.runtime.HookReplacement:\n"
+                "  protected abstract replaceHookedMethod (Lcom/adhook/runtime/HookCallback$MethodHookParam;)Ljava/lang/Object;\n",
+                encoding="utf-8",
+            )
+            (directory / "mapping.txt").write_text(
+                "com.adhook.runtime.HookReplacement -> com.adhook.runtime.HookReplacement:\n"
+                "    1:1:java.lang.Object replaceHookedMethod(com.adhook.runtime.HookCallback$MethodHookParam) -> a\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                plugin_abi.main([
+                    "check-mapping",
+                    "--mapping", str(directory / "mapping.txt"),
+                    "--allowlist", str(directory / "allowlist.txt"),
+                    "--signatures", str(directory / "signatures.txt"),
+                ]),
+                1,
+            )
+
+
+class SurfaceExtractionTest(unittest.TestCase):
+    def test_extracts_normalized_constructors_protected_methods_and_keep_rules(self) -> None:
+        javap_out = "\n".join([
+            'Compiled from "HookReplacement.java"',
+            "public abstract class com.adhook.runtime.HookReplacement extends com.adhook.runtime.HookCallback {",
+            "  static {};",
+            "    descriptor: ()V",
+            "  public com.adhook.runtime.HookReplacement(int);",
+            "    descriptor: (I)V",
+            "  protected abstract java.lang.Object replaceHookedMethod(com.adhook.runtime.HookCallback$MethodHookParam) throws java.lang.Throwable;",
+            "    descriptor: (Lcom/adhook/runtime/HookCallback$MethodHookParam;)Ljava/lang/Object;",
+            "}",
+        ])
+        kind, members = plugin_abi.extract_class_surface("com.adhook.runtime.HookReplacement", javap_out)
+        self.assertEqual(kind, "class")
+        self.assertEqual(members, [
+            "protected abstract replaceHookedMethod (Lcom/adhook/runtime/HookCallback$MethodHookParam;)Ljava/lang/Object;",
+            "public <init> (I)V",
+        ])
+        keep = plugin_abi.render_keep(
+            ["com.adhook.runtime.HookReplacement"],
+            {"com.adhook.runtime.HookReplacement": (kind, members)},
+        )
+        self.assertIn("-keep class com.adhook.runtime.HookReplacement { public *; protected *; }", keep)
+
 
 if __name__ == "__main__":
     unittest.main()

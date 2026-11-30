@@ -133,12 +133,15 @@ fun PluginsPage(
                             modifier = Modifier.weight(1f),
                             installed = state.installed,
                             storeWarnings = state.storeWarnings,
+                            canRestoreBackup = state.canRestoreBackup,
                             busy = state.busy || state.refreshing,
                             initialLoading = state.loading,
                             onImport = onImport,
                             onOpenDetail = { selectedPluginId = it },
                             onUninstall = viewModel::uninstall,
-                            onOpenMarket = { tab = TAB_MARKET }
+                            onOpenMarket = { tab = TAB_MARKET },
+                            onRestoreBackup = viewModel::restoreStoreBackup,
+                            onResetStores = viewModel::resetUnhealthyStores
                         )
                         else -> PluginMarketTab(
                             modifier = Modifier.weight(1f),
@@ -186,14 +189,42 @@ private fun InstalledPluginsTab(
     modifier: Modifier,
     installed: List<PluginInstallUi>,
     storeWarnings: List<String>,
+    canRestoreBackup: Boolean,
     busy: Boolean,
     initialLoading: Boolean,
     onImport: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onUninstall: (String) -> Unit,
-    onOpenMarket: () -> Unit
+    onOpenMarket: () -> Unit,
+    onRestoreBackup: () -> Unit,
+    onResetStores: () -> Unit
 ) {
     var uninstallTarget by remember { mutableStateOf<PluginInstallUi?>(null) }
+    var confirmResetStores by remember { mutableStateOf(false) }
+    if (confirmResetStores) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmResetStores = false },
+            title = { Text("重置异常插件记录") },
+            text = {
+                Text(
+                    "确定仅重置已损坏的插件记录文件吗？损坏原件会保留为 .corrupt 副本以便排查，" +
+                        "你的应用规则、订阅与全局配置不会被清空；重置后需重新安装插件。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirmResetStores = false
+                        onResetStores()
+                    }
+                ) { Text("确认重置", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { confirmResetStores = false }) { Text("取消") }
+            }
+        )
+    }
     uninstallTarget?.let { plugin ->
         AlertDialog(
             onDismissRequest = { uninstallTarget = null },
@@ -233,6 +264,17 @@ private fun InstalledPluginsTab(
                     storeWarnings.forEach { warning ->
                         Text("· $warning", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (canRestoreBackup) {
+                            OutlinedButton(onClick = onRestoreBackup, enabled = !busy) {
+                                Text("从备份恢复")
+                            }
+                        }
+                        TextButton(onClick = { confirmResetStores = true }, enabled = !busy) {
+                            Text("重置异常记录", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
