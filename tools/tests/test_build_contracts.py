@@ -86,6 +86,15 @@ class BuildSourceContractTests(unittest.TestCase):
         self.assertIn("beforeHookedMethod(com.adhook.runtime.HookCallback$MethodHookParam)", source)
         self.assertIn("afterHookedMethod(com.adhook.runtime.HookCallback$MethodHookParam)", source)
 
+    def test_local_versioning_matches_ci_commit_timestamp_and_tag_format(self):
+        gradle = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8-sig")
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8-sig")
+        self.assertIn("SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)", workflow)
+        self.assertIn('gitOutput("log", "-1", "--format=%ct")', gradle)
+        self.assertIn('gitOutput("tag", "--points-at", "HEAD"', gradle)
+        self.assertIn('SimpleDateFormat("yyyyMMdd"', gradle)
+        self.assertNotIn("yyMMdd.HHmm", gradle)
+
 
 if __name__ == "__main__":
     unittest.main()

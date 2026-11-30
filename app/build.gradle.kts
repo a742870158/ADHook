@@ -4,6 +4,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.Properties
+import java.util.TimeZone
 
 plugins {
     alias(libs.plugins.android.application)
@@ -11,18 +12,43 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Release scripts/CI pass an explicit version name. Local builds keep the existing timestamp convention.
-val buildEpochMillis = providers.environmentVariable("SOURCE_DATE_EPOCH").orNull
-    ?.toLongOrNull()?.times(1000L) ?: System.currentTimeMillis()
+fun gitOutput(vararg args: String): String? {
+    val exec = providers.exec {
+        workingDir(rootProject.projectDir)
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }
+    if (exec.result.get().exitValue != 0) return null
+    return exec.standardOutput.asText.get().trim().takeIf { it.isNotEmpty() }
+}
+
+// Match release.yml: prefer SOURCE_DATE_EPOCH, then HEAD commit timestamp, falling back to wall-clock time without git.
+val buildEpochSeconds = providers.environmentVariable("SOURCE_DATE_EPOCH").orNull
+    ?.toLongOrNull()?.takeIf { it > 0L }
+    ?: gitOutput("log", "-1", "--format=%ct")?.toLongOrNull()?.takeIf { it > 0L }
+val buildEpochMillis = buildEpochSeconds?.times(1000L) ?: System.currentTimeMillis()
 val configuredVersionCode = providers.gradleProperty("versionCode").orNull
     ?: providers.environmentVariable("ADHOOK_VERSION_CODE").orNull
 val appVersionCode = configuredVersionCode?.toIntOrNull()
     ?: if (configuredVersionCode != null) error("versionCode must be a positive integer")
     else (buildEpochMillis / 60_000L).toInt()
 require(appVersionCode > 0) { "versionCode must be a positive integer" }
+
+fun resolveLocalVersionName(epochMillis: Long): String {
+    val tagName = gitOutput("tag", "--points-at", "HEAD", "--sort=-creatordate")
+        ?.lineSequence()
+        ?.map { it.trim() }
+        ?.firstOrNull { it.matches(Regex("v[0-9][0-9A-Za-z._+-]{0,99}")) && !it.contains("..") && !it.endsWith(".") }
+    if (tagName != null) return tagName.removePrefix("v")
+    val day = SimpleDateFormat("yyyyMMdd", Locale.CHINA).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+    }.format(Date(epochMillis))
+    return "1.0.$day"
+}
+
 val appVersionName = providers.gradleProperty("versionName").orNull
     ?: providers.environmentVariable("ADHOOK_VERSION_NAME").orNull
-    ?: ("1.0." + SimpleDateFormat("yyMMdd.HHmm", Locale.CHINA).format(Date(buildEpochMillis)))
+    ?: resolveLocalVersionName(buildEpochMillis)
 
 // Release signing comes from the GitHub Actions environment or a local, gitignored
 // signing.properties. Local builds may use the same formal signing identity for device
