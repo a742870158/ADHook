@@ -84,7 +84,7 @@ public final class RemoteConfigPublisher {
         Context application = context.getApplicationContext();
         Context app = application != null ? application : context;
         appContext = app;
-        XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
+        com.adhook.XposedServiceRegistry.register(new XposedServiceHelper.OnServiceListener() {
             @Override public void onServiceBind(XposedService service) {
                 IO.execute(() -> {
                     if (!SERVICES.containsKey(service) && SERVICES.size() >= MAX_SERVICES) {

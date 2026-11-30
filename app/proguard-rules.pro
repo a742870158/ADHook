@@ -4,6 +4,7 @@
 # Android components named in the manifest; framework callbacks remain reachable via their base types.
 -keep class com.adhook.AdHookApplication { public <init>(); }
 -keep class com.adhook.config.ConfigProvider { public <init>(); }
+-keep class com.adhook.config.RuntimeStatsReceiver { public <init>(); }
 -keep class com.adhook.ui.MainActivity { public <init>(); }
 -keep class com.adhook.ui.AppDetailActivity { public <init>(); }
 

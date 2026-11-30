@@ -753,11 +753,37 @@ public final class ConfigClient {
             extras.putString("processName", process);
             extras.putString("sessionId", STATS_SESSION_ID);
             extras.putBoolean("statsTruncated", packet.truncated);
-            Bundle response = ctx.getContentResolver().call(PROVIDER_URI,
-                    ConfigProvider.METHOD_REPORT_RUNTIME_STATS, packageName, extras);
-            return response != null && response.getBoolean("success", false);
+            try {
+                Bundle response = ctx.getContentResolver().call(PROVIDER_URI,
+                        ConfigProvider.METHOD_REPORT_RUNTIME_STATS, packageName, extras);
+                if (response != null && response.getBoolean("success", false)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+                // Fall through to explicit broadcast when package visibility hides ConfigProvider.
+            }
+            return sendRuntimeStatsViaBroadcast(ctx, packageName, extras);
         } catch (Throwable ignored) {
             // Unavailable/denied IPC is telemetry failure, never permission to bypass authentication.
+            return false;
+        }
+    }
+
+    private static boolean sendRuntimeStatsViaBroadcast(Context ctx, String packageName, Bundle extras) {
+        try {
+            android.app.PendingIntent token = android.app.PendingIntent.getBroadcast(
+                    ctx, 0, new android.content.Intent(),
+                    android.app.PendingIntent.FLAG_IMMUTABLE);
+            if (token == null) return false;
+            android.content.Intent intent = new android.content.Intent(
+                    RuntimeStatsReceiver.ACTION_REPORT_RUNTIME_STATS);
+            intent.setClassName("com.adhook", RuntimeStatsReceiver.class.getName());
+            intent.putExtras(extras);
+            intent.putExtra(RuntimeStatsReceiver.EXTRA_PACKAGE_NAME, packageName);
+            intent.putExtra(RuntimeStatsReceiver.EXTRA_CALLER_TOKEN, token);
+            ctx.sendBroadcast(intent);
+            return true;
+        } catch (Throwable ignored) {
             return false;
         }
     }

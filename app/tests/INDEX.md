@@ -7,7 +7,8 @@
 
 | 生产包 | 测试类 |
 | :--- | :--- |
-| `com.adhook.config` | HookLaunchSnapshotTest、HookProviderCalibrationTest、HookRuntimeCacheTest、HookRuntimeCalibrationIntegrationTest、HookRuntimeContextInitTest、HookRuntimeSnapshotTest、RemoteConfigPublisherTest、RemotePublicationStateTest |
+| `com.adhook` | XposedServiceRegistryTest |
+| `com.adhook.config` | HookLaunchSnapshotTest、HookProviderCalibrationTest、HookRuntimeCacheTest、HookRuntimeCalibrationIntegrationTest、HookRuntimeContextInitTest、HookRuntimeSnapshotTest、RemoteConfigPublisherTest、RemotePublicationStateTest、RuntimeStatsReceiverTest |
 | `com.adhook.config.security` | BackupPolicyTest、CallerPolicyTest、ConfigCommitNotificationTest、ConfigImportSafetyTest、ConfigSecurityIntegrationTest、HostAuthorizationMinSdkTest、PluginBackupPolicyTest、RulePayloadPolicyTest、RuntimeStatsEnvelopeTest、RuntimeStatsMetadataTest、RuntimeStatsPacketTest、RuntimeStatsPolicyTest |
 | `com.adhook.config.subscription` | RuleReconcilerTest、SubscriptionBackupCodecTest、SubscriptionDownloaderTest、SubscriptionManagerTest |
 | `com.adhook.core` | ActivityUiCoordinatorTest、AdHookLogTest、FeatureGuardCallbackTest、FeatureGuardPolicyTest、FeatureGuardSingleSnapshotTest、HookDispatcherInstallRetryTest、HookPackagePolicyTest、HookRegistrationNativeTest、HookRegistrationTest、LatestStatsDeliveryTest、ObserverHookRegistryTest、PackerClassLoaderProbeTest、PluginBootstrapTest、RuleHitToastNotifierTest、ViewCollapserTest |

@@ -135,7 +135,7 @@ public final class PluginArtifactPublisher {
         if (!initializeRequested) {
             initializeRequested = true;
             try {
-                XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
+                com.adhook.XposedServiceRegistry.register(new XposedServiceHelper.OnServiceListener() {
                     @Override public void onServiceBind(XposedService service) {
                         IO.execute(() -> bind(service));
                     }

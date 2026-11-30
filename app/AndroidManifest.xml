@@ -25,6 +25,11 @@
             android:exported="true"
             android:multiprocess="false" />
 
+        <!-- 无包可见性宿主的运行时统计上报兜底 Receiver（PendingIntent 调用方鉴权） -->
+        <receiver
+            android:name="com.adhook.config.RuntimeStatsReceiver"
+            android:exported="true" />
+
         <!-- 内部更新 APK 安装共享 FileProvider -->
         <provider
             android:name="androidx.core.content.FileProvider"
