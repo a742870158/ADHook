@@ -1,112 +1,97 @@
 package com.adhook.ui.components
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 /**
- * 左滑露出删除按钮的通用容器：内容卡片跟随水平手势位移，松手按半宽吸附。
- * 删除动作由调用方决定，插件等危险操作可先弹确认框。
+ * 基于 Material 3 官方 [SwipeToDismissBox] 的左滑操作容器。
+ * 触发右向左滑动阈值时回调 [onDelete]，并自动回弹复位（由确认弹窗或列表状态决定最终移除）。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwipeToRevealContainer(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    actionWidth: Dp = 76.dp,
+    actionLabel: String = "删除",
     shape: Shape = RoundedCornerShape(20.dp),
     content: @Composable () -> Unit
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val actionWidthPx = with(density) { actionWidth.toPx() }
-    val offsetX = remember { Animatable(0f) }
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onDelete()
+            }
+            false
+        }
+    )
 
-    Box(modifier.fillMaxWidth().clip(shape)) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(MaterialTheme.colorScheme.error)
-                .clickable(onClick = onDelete),
-            contentAlignment = Alignment.CenterEnd
-        ) {
-            Row(
-                modifier = Modifier.width(actionWidth).fillMaxHeight(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(actionLabel) {
+                        onDelete()
+                        true
+                    }
+                )
+            },
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            val active = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (active) MaterialTheme.colorScheme.error else Color.Transparent, shape)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "删除",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "删除",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                if (active) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = actionLabel,
+                            tint = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = actionLabel,
+                            color = MaterialTheme.colorScheme.onError,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            coroutineScope.launch {
-                                if (offsetX.value < -actionWidthPx / 2) {
-                                    offsetX.animateTo(-actionWidthPx)
-                                } else {
-                                    offsetX.animateTo(0f)
-                                }
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            coroutineScope.launch {
-                                val newOffset = (offsetX.value + dragAmount)
-                                    .coerceIn(-actionWidthPx, 0f)
-                                offsetX.snapTo(newOffset)
-                            }
-                        }
-                    )
-                }
-                .clickable(enabled = offsetX.value < 0f) {
-                    coroutineScope.launch { offsetX.animateTo(0f) }
-                }
-        ) {
-            content()
-        }
+    ) {
+        content()
     }
 }

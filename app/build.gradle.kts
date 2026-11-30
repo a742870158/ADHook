@@ -43,7 +43,7 @@ fun resolveLocalVersionName(epochMillis: Long): String {
     val day = SimpleDateFormat("yyyyMMdd", Locale.CHINA).apply {
         timeZone = TimeZone.getTimeZone("Asia/Shanghai")
     }.format(Date(epochMillis))
-    return "1.0.$day"
+    return "1.1.$day.1"
 }
 
 val appVersionName = providers.gradleProperty("versionName").orNull

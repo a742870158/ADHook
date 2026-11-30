@@ -3,6 +3,8 @@ package com.adhook.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,8 +22,7 @@ import com.adhook.ui.components.*
 import com.adhook.ui.data.*
 
 /**
- * 市场子页：只负责浏览/安装与下拉刷新。镜像源管理在插件设置页，
- * 空状态时也可以直接在当前页添加镜像源。
+ * 市场子页：支持点击条目进入详情查看功能清单与 README，也支持直接在列表安装/更新。
  */
 @Composable
 fun PluginMarketTab(
@@ -33,6 +34,7 @@ fun PluginMarketTab(
     busy: Boolean,
     onRefreshMarket: () -> Unit,
     onAddSource: (String, String) -> Unit,
+    onOpenDetail: (MarketEntryUi) -> Unit,
     onInstall: (MarketEntryUi) -> Unit
 ) {
     var showAddSource by remember { mutableStateOf(false) }
@@ -54,6 +56,7 @@ fun PluginMarketTab(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (market.errors.isNotEmpty()) {
@@ -146,6 +149,7 @@ fun PluginMarketTab(
                     MarketEntryCard(
                         entry = entry,
                         busy = busy || refreshing,
+                        onClick = { onOpenDetail(entry) },
                         onInstall = { onInstall(entry) }
                     )
                 }
@@ -153,7 +157,7 @@ fun PluginMarketTab(
             if (market.entries.isNotEmpty()) {
                 item {
                     Text(
-                        "共 ${market.entries.size} 个插件",
+                        "共 ${market.entries.size} 个插件 · 点击卡片查看功能与说明",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -161,7 +165,6 @@ fun PluginMarketTab(
                     )
                 }
             }
-            item { Spacer(Modifier.height(32.dp)) }
         }
     }
 }
@@ -170,11 +173,15 @@ fun PluginMarketTab(
 private fun MarketEntryCard(
     entry: MarketEntryUi,
     busy: Boolean,
+    onClick: () -> Unit,
     onInstall: () -> Unit
 ) {
     val installed = entry.installedVersionCode != null
-    AdCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+    AdCard(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -187,57 +194,54 @@ private fun MarketEntryCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(6.dp))
-                    AdBadge(text = "v${entry.version}",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        textColor = MaterialTheme.colorScheme.primary)
-                    if (entry.updateAvailable) {
-                        Spacer(Modifier.width(4.dp))
-                        AdBadge(text = "可更新")
-                    }
-                    if (!entry.compatible) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        AdBadge(text = "不兼容",
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            textColor = MaterialTheme.colorScheme.error)
-                    }
+                    AdBadge(
+                        text = if (entry.updateAvailable && !entry.installedVersion.isNullOrBlank()) {
+                            "v${entry.installedVersion} → v${entry.version}"
+                        } else {
+                            "v${entry.version}"
+                        },
+                        containerColor = if (entry.updateAvailable) null else MaterialTheme.colorScheme.primaryContainer,
+                        textColor = if (entry.updateAvailable) null else MaterialTheme.colorScheme.primary
+                    )
                 }
                 if (entry.summary.isNotBlank()) {
-                    Spacer(Modifier.height(5.dp))
-                    Text(entry.summary, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        entry.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     buildString {
-                        if (entry.author.isNotBlank()) append("作者 ${entry.author}")
+                        if (entry.author.isNotBlank()) append(entry.author)
                         if (entry.sourceName.isNotBlank()) {
                             if (isNotEmpty()) append(" · ")
-                            append("来源 ${entry.sourceName}")
+                            append(entry.sourceName)
+                        }
+                        if (entry.targets.isNotEmpty()) {
+                            if (isNotEmpty()) append(" · ")
+                            append(entry.targets.joinToString("、"))
                         }
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(2.dp))
-                Text("目标：${entry.targets.joinToString("、")}",
-                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (entry.updateAvailable && entry.changelog.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("更新说明：${entry.changelog}", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                }
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.End) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 when {
                     !entry.compatible -> {
-                        AdBadge(text = "不可安装",
+                        AdBadge(
+                            text = "不兼容",
                             containerColor = MaterialTheme.colorScheme.errorContainer,
-                            textColor = MaterialTheme.colorScheme.error)
+                            textColor = MaterialTheme.colorScheme.error
+                        )
                     }
                     installed && !entry.updateAvailable -> {
                         AdBadge(text = "已安装")
@@ -245,24 +249,20 @@ private fun MarketEntryCard(
                     else -> Button(
                         onClick = onInstall,
                         enabled = !busy,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+                        modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 32.dp)
                     ) {
                         Text(if (installed) "更新" else "安装", fontSize = 13.sp)
                     }
                 }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "查看详情",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
-        }
-        if (!entry.compatible) {
-            Spacer(Modifier.height(6.dp))
-            Text("该版本需要更高的底座版本或插件 ABI 不匹配，当前不可安装。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error)
-        }
-        if (installed && entry.updateAvailable) {
-            Spacer(Modifier.height(6.dp))
-            Text("当前已安装 v${entry.installedVersion ?: entry.installedVersionCode}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

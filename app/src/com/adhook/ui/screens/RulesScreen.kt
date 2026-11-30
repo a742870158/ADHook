@@ -1,41 +1,28 @@
 package com.adhook.ui.screens
 
-import android.widget.Toast
-import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adhook.config.model.Subscription
 import com.adhook.ui.ImportExportHelper
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Tab 1: 规则页面（远程 JSON 订阅规则管理）。
- * 本地规则始终启用，仅保留顶部操作区的导入/导出入口，因此页面内容从远程规则开始。
+ * Tab 0: 规则中心（整合本地拾取规则概览、远程订阅规则与内置通用联盟规则）。
  */
 @Composable
 fun RulesPage(
@@ -43,11 +30,17 @@ fun RulesPage(
     repository: ConsoleRepository,
     subscriptions: List<Subscription>,
     migrationWarnings: List<String>,
+    onImportLocalRules: () -> Unit,
+    onExportLocalRules: () -> Unit,
+    onShowMessage: (String) -> Unit,
     onRefreshNeeded: () -> Unit
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    val localSub = remember(subscriptions) {
+        subscriptions.firstOrNull { it.isLocal }
+    }
     val remoteSubs = remember(subscriptions) {
         subscriptions.filter { !it.isLocal }
     }
@@ -92,6 +85,7 @@ fun RulesPage(
             },
             confirmButton = {
                 TextButton(
+                    enabled = inputRemoteUrl.isNotBlank(),
                     onClick = {
                         if (inputRemoteUrl.isNotBlank()) {
                             showAddRemoteDialog = false
@@ -100,11 +94,11 @@ fun RulesPage(
                                 val res = repository.updateSubscription(inputRemoteUrl.trim())
                                 isRemoteUpdating = false
                                 if (res.isSuccess) {
-                                    Toast.makeText(context, "✅ 远程规则拉取并装载成功", Toast.LENGTH_SHORT).show()
+                                    onShowMessage("远程规则拉取并装载成功")
                                     onRefreshNeeded()
                                     inputRemoteUrl = ""
                                 } else {
-                                    Toast.makeText(context, "❌ 拉取失败: ${res.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                                    onShowMessage("拉取失败: ${res.exceptionOrNull()?.message ?: "未知错误"}")
                                 }
                             }
                         }
@@ -134,7 +128,7 @@ fun RulesPage(
                         coroutineScope.launch {
                             val deleted = repository.deleteSubscription(sub.id)
                             onRefreshNeeded()
-                            Toast.makeText(context, if (deleted) "已删除订阅" else "删除订阅失败，请重试", Toast.LENGTH_SHORT).show()
+                            onShowMessage(if (deleted) "已删除订阅「${sub.name}」" else "删除订阅失败，请重试")
                         }
                     }
                 ) {
@@ -154,6 +148,7 @@ fun RulesPage(
             .fillMaxSize()
             .padding(paddingValues)
             .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (migrationWarnings.isNotEmpty()) {
@@ -170,23 +165,81 @@ fun RulesPage(
                 }
             }
         }
+
+        // 本地自定义规则概览与显式导入/导出操作
         item {
-            Spacer(modifier = Modifier.height(4.dp))
+            val localAppCount = localSub?.totalAppsCount ?: 0
+            val localRuleCount = localSub?.totalRulesCount ?: 0
             AdSectionHeader(
-                title = "ADHook 远程规则",
-                trailingContent = {
-                    IconButton(
-                        onClick = { showAddRemoteDialog = true },
-                        modifier = Modifier.size(32.dp)
+                title = "本地拾取规则",
+                trailingText = if (localRuleCount > 0) "$localAppCount 个应用 · $localRuleCount 条" else "本机录入"
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            AdCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AdIconBox(icon = Icons.Default.FilterCenterFocus)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (localRuleCount > 0) "已保存 $localRuleCount 条拾取规则" else "暂无本地拾取规则",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (localRuleCount > 0) {
+                                "涵盖 $localAppCount 个应用；可在「应用」详情逐条编辑，或导出 JSON 备份分享。"
+                            } else {
+                                "在「应用」页打开目标应用悬浮拾取器即可录入，也可直接导入规则 JSON。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onImportLocalRules,
+                        modifier = Modifier.weight(1f)
                     ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("导入规则")
+                    }
+                    OutlinedButton(
+                        onClick = onExportLocalRules,
+                        enabled = localRuleCount > 0,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("导出规则")
+                    }
+                }
+            }
+        }
+
+        // 远程规则订阅分组
+        item {
+            AdSectionHeader(
+                title = "ADHook 远程订阅",
+                trailingContent = {
+                    IconButton(onClick = { showAddRemoteDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "添加远程规则",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(
+                        enabled = !isRemoteUpdating && remoteSubs.isNotEmpty(),
                         onClick = {
                             if (!isRemoteUpdating) {
                                 isRemoteUpdating = true
@@ -208,24 +261,23 @@ fun RulesPage(
                                     }
                                     onRefreshNeeded()
                                     val resultText = if (failureCount == 0) {
-                                        "✅ 远程规则已全部更新 (成功 $successCount 个)"
+                                        "远程规则已全部更新（成功 $successCount 个）"
                                     } else {
                                         "远程规则更新完成：成功 $successCount 个，失败 $failureCount 个"
                                     }
-                                    Toast.makeText(context, resultText, Toast.LENGTH_SHORT).show()
+                                    onShowMessage(resultText)
                                 }
                             }
-                        },
-                        modifier = Modifier.size(32.dp)
+                        }
                     ) {
                         if (isRemoteUpdating) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "刷新远程规则",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                tint = if (remoteSubs.isNotEmpty()) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                             )
                         }
                     }
@@ -256,7 +308,7 @@ fun RulesPage(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "添加社区维护的规则 JSON 直链后，可在这里统一同步、启用或删除。",
+                            text = "添加社区维护的规则 JSON 直链后，可在这里统一同步、启用或左滑删除。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -269,137 +321,51 @@ fun RulesPage(
             }
         } else {
             items(remoteSubs, key = { sub -> "${sub.isLocal}:${sub.id}:${sub.updateUrl}" }) { sub ->
-                SwipeToRevealSubscriptionItem(
-                    sub = sub,
-                    onToggleEnabled = { enabled ->
-                        coroutineScope.launch {
-                            if (!repository.setSubscriptionEnabled(sub.id, enabled)) {
-                                Toast.makeText(context, "订阅开关保存失败，请重试", Toast.LENGTH_SHORT).show()
+                SwipeToRevealContainer(
+                    onDelete = { subToDelete = sub }
+                ) {
+                    SubscriptionItemCard(
+                        sub = sub,
+                        onToggleEnabled = { enabled ->
+                            coroutineScope.launch {
+                                if (!repository.setSubscriptionEnabled(sub.id, enabled)) {
+                                    onShowMessage("订阅开关保存失败，请重试")
+                                }
+                                onRefreshNeeded()
                             }
-                            onRefreshNeeded()
-                        }
-                    },
-                    onDelete = {
-                        subToDelete = sub
-                    }
-                )
-            }
-        }
-
-
-        item {
-            Spacer(modifier = Modifier.height(32.dp))
-        }
-    }
-}
-
-
-/**
- * 支持向左滑动露底删除的订阅规则卡片项 (Swipe-to-Reveal)
- */
-@Composable
-fun SwipeToRevealSubscriptionItem(
-    sub: Subscription,
-    onToggleEnabled: (Boolean) -> Unit,
-    onDelete: () -> Unit
-) {
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val actionWidthDp = 76.dp
-    val actionWidthPx = with(density) { actionWidthDp.toPx() }
-    val offsetX = remember { Animatable(0f) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-    ) {
-        // 底层红色删除区域（向左滑动露出）
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(MaterialTheme.colorScheme.error)
-                .clickable {
-                    coroutineScope.launch { offsetX.snapTo(0f) }
-                    onDelete()
-                },
-            contentAlignment = Alignment.CenterEnd
-        ) {
-            Row(
-                modifier = Modifier
-                    .width(actionWidthDp)
-                    .fillMaxHeight(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "删除",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "删除",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        },
+                        onDeleteClick = { subToDelete = sub }
                     )
                 }
             }
         }
 
-        // 上层主卡片，跟随手势水平位移
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .pointerInput(sub.id) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            coroutineScope.launch {
-                                if (offsetX.value < -actionWidthPx / 2) {
-                                    offsetX.animateTo(-actionWidthPx)
-                                } else {
-                                    offsetX.animateTo(0f)
-                                }
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            coroutineScope.launch {
-                                val newOffset = (offsetX.value + dragAmount).coerceIn(-actionWidthPx, 0f)
-                                offsetX.snapTo(newOffset)
-                            }
-                        }
-                    )
-                },
-            shape = RoundedCornerShape(20.dp),
-            color = Color.Transparent
-        ) {
-            SubscriptionItemCard(
-                sub = sub,
-                onToggleEnabled = onToggleEnabled
+        // 内置通用联盟规则（原「全局」Tab 合并至此）
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            AdSectionHeader(
+                title = "内置通用联盟断源",
+                trailingText = "作用域内自动生效"
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            GlobalPolicyCard()
         }
     }
 }
 
 /**
- * 订阅项卡片：使用 AdCard 的统一 16dp 内距，标题、摘要与地址行保持固定行距。
+ * 订阅项卡片：基于 Material 3 [ListItem] 呈现标题、规则统计、订阅地址与操作控件。
  */
 @Composable
 fun SubscriptionItemCard(
     sub: Subscription,
-    onToggleEnabled: (Boolean) -> Unit
+    onToggleEnabled: (Boolean) -> Unit,
+    onDeleteClick: () -> Unit
 ) {
-    AdCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+    AdCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            headlineContent = {
                 Text(
                     text = sub.name,
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -410,37 +376,45 @@ fun SubscriptionItemCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                val desc = buildString {
-                    if (sub.author.isNotBlank()) append("${sub.author} · ")
-                    append("涵盖 ${sub.totalAppsCount} 个应用 · 共 ${sub.totalRulesCount} 条规则")
-                }
-                Text(
-                    text = desc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (sub.updateUrl.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+            },
+            supportingContent = {
+                Column {
+                    val desc = buildString {
+                        if (sub.author.isNotBlank()) append("${sub.author} · ")
+                        append("涵盖 ${sub.totalAppsCount} 个应用 · 共 ${sub.totalRulesCount} 条规则")
+                    }
                     Text(
-                        text = sub.updateUrl,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (sub.updateUrl.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = sub.updateUrl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
+            trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDeleteClick) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "删除订阅",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = sub.isEnabled,
+                        onCheckedChange = onToggleEnabled
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Switch(
-                checked = sub.isEnabled,
-                onToggleEnabled
-            )
-        }
+        )
     }
 }

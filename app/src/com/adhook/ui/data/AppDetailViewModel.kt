@@ -9,7 +9,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-data class DetailUiState(val loading: Boolean = true, val snapshot: AppDetailSnapshot? = null, val error: String? = null)
+data class DetailUiState(
+    val loading: Boolean = true,
+    val snapshot: AppDetailSnapshot? = null,
+    val error: String? = null,
+    val notice: String? = null
+)
 
 class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel() {
     private val mutableState = MutableStateFlow(DetailUiState())
@@ -49,14 +54,17 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
         val pkg = packageName ?: return
         val request = ++generation
         loadJob?.cancel()
-        mutableState.value = DetailUiState(showLoading || clear || mutableState.value.snapshot == null,
-            if (clear) null else mutableState.value.snapshot)
+        mutableState.value = DetailUiState(
+            loading = showLoading || clear || mutableState.value.snapshot == null,
+            snapshot = if (clear) null else mutableState.value.snapshot,
+            notice = mutableState.value.notice
+        )
         loadJob = viewModelScope.launch {
             try {
                 val loaded = repository.loadDetail(pkg)
                 if (request == generation) {
                     val previousTarget = mutableState.value.snapshot?.packageName ?: pkg
-                    mutableState.value = DetailUiState(false, loaded)
+                    mutableState.value = DetailUiState(false, loaded, notice = mutableState.value.notice)
                     if (previousTarget != loaded.packageName) observeStats()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -69,19 +77,37 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
     fun inspector(enabled: Boolean) = change { repository.setInspectorEnabled(it, enabled) }
     fun feature(id: String, enabled: Boolean) = change { repository.setFeatureEnabled(it, id, enabled) }
     fun rule(id: String, enabled: Boolean) = change { repository.setRuleEnabled(it, id, enabled) }
-    fun remove(id: String) = change { repository.removeRule(it, id) }
+    fun remove(id: String) = change(successNotice = "已删除规则") { repository.removeRule(it, id) }
+
+    fun updateRule(
+        id: String,
+        name: String,
+        targetValue: String,
+        parentDepth: Int,
+        activityFilter: String,
+        maxTextLength: Int
+    ) = change(successNotice = "规则已更新") { pkg ->
+        repository.updatePickerRule(pkg, id, name, targetValue, parentDepth, activityFilter, maxTextLength)
+    }
 
     fun dismissError() { mutableState.value = mutableState.value.copy(error = null) }
+    fun dismissNotice() { mutableState.value = mutableState.value.copy(notice = null) }
 
-    private fun change(action: suspend (String) -> Boolean) {
+    private fun change(successNotice: String? = null, action: suspend (String) -> Boolean) {
         val requested = packageName ?: return
         val pkg = mutableState.value.snapshot?.takeIf { !mutableState.value.loading }?.packageName ?: return
         viewModelScope.launch {
             try {
                 val ok = action(pkg)
                 if (packageName == requested) {
-                    if (ok) refresh()
-                    else mutableState.value = mutableState.value.copy(error = "保存失败，请重试")
+                    if (ok) {
+                        if (successNotice != null) {
+                            mutableState.value = mutableState.value.copy(notice = successNotice)
+                        }
+                        refresh(showLoading = false)
+                    } else {
+                        mutableState.value = mutableState.value.copy(error = "保存失败，请检查输入并重试")
+                    }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {

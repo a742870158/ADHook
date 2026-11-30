@@ -67,6 +67,8 @@ public final class VisualInspector {
     /** scheduleAttachFab 短时间去重（onPostResume / onWindowFocusChanged 会连续触发），弱引用避免持有 Activity。 */
     private static java.lang.ref.WeakReference<Activity> sLastScheduledActivityRef = null;
     private static long sLastScheduleAt = 0L;
+    private static boolean sFabDockedLeft = false;
+    private static float sFabYFraction = 0.5f;
 
     private VisualInspector() {
     }
@@ -261,6 +263,15 @@ public final class VisualInspector {
 
         try {
             WindowManager wm = activity.getWindowManager();
+            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+            int fabSize = dp2px(activity, 46);
+            int edgeMargin = dp2px(activity, 12);
+            int safeTop = dp2px(activity, 56);
+            int safeBottom = dp2px(activity, 72);
+            int maxTop = Math.max(safeTop, dm.heightPixels - fabSize - safeBottom);
+            int initialY = Math.max(safeTop, Math.min(maxTop, (int) (dm.heightPixels * sFabYFraction) - fabSize / 2));
+            int initialX = sFabDockedLeft ? edgeMargin : Math.max(edgeMargin, dm.widthPixels - fabSize - edgeMargin);
+
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
@@ -268,9 +279,9 @@ public final class VisualInspector {
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT
             );
-            lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-            lp.x = dp2px(activity, 12);
-            lp.y = 0;
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = initialX;
+            lp.y = initialY;
 
             View fab = createFabView(activity, packageName, lp, wm);
             wm.addView(fab, lp);
@@ -289,12 +300,14 @@ public final class VisualInspector {
                                       final WindowManager.LayoutParams lp, final WindowManager wm) {
         final InspectorFabView fab = new InspectorFabView(activity, packageName);
 
-        // 稳健的上下拖拽与点击（防抖判定，阈值 16dp）
+        // 支持全屏拖拽与松手左右贴边吸附（防抖判定阈值 12dp）
         fab.setOnTouchListener(new View.OnTouchListener() {
+            private float downRawX;
             private float downRawY;
+            private float lastRawX;
             private float lastRawY;
             private boolean isDrag = false;
-            private final int touchSlop = dp2px(activity, 16);
+            private final int touchSlop = dp2px(activity, 12);
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -302,26 +315,52 @@ public final class VisualInspector {
                     dismissAll(activity);
                     return false;
                 }
-                AdHookLog.i(TAG + " fab onTouch action=" + event.getAction() + " (" + event.getRawX() + ", " + event.getRawY() + ")");
+                DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+                int fabSize = v.getWidth() > 0 ? v.getWidth() : dp2px(activity, 46);
+                int edgeMargin = dp2px(activity, 12);
+                int safeTop = dp2px(activity, 48);
+                int safeBottom = dp2px(activity, 64);
+                int maxX = Math.max(edgeMargin, dm.widthPixels - fabSize - edgeMargin);
+                int maxY = Math.max(safeTop, dm.heightPixels - fabSize - safeBottom);
+
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN -> {
+                        downRawX = event.getRawX();
                         downRawY = event.getRawY();
+                        lastRawX = event.getRawX();
                         lastRawY = event.getRawY();
                         isDrag = false;
                         return true;
                     }
                     case MotionEvent.ACTION_MOVE -> {
+                        float totalDx = event.getRawX() - downRawX;
                         float totalDy = event.getRawY() - downRawY;
-                        if (Math.abs(totalDy) > touchSlop) {
+                        if (!isDrag && Math.hypot(totalDx, totalDy) > touchSlop) {
                             isDrag = true;
-                            lp.y += (int) (event.getRawY() - lastRawY);
+                        }
+                        if (isDrag) {
+                            lp.x = Math.max(edgeMargin, Math.min(maxX, lp.x + Math.round(event.getRawX() - lastRawX)));
+                            lp.y = Math.max(safeTop, Math.min(maxY, lp.y + Math.round(event.getRawY() - lastRawY)));
                             wm.updateViewLayout(v, lp);
                         }
+                        lastRawX = event.getRawX();
                         lastRawY = event.getRawY();
                         return true;
                     }
-                    case MotionEvent.ACTION_UP -> {
-                        if (!isDrag) {
+                    case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (isDrag) {
+                            boolean dockLeft = (lp.x + fabSize / 2) < (dm.widthPixels / 2);
+                            sFabDockedLeft = dockLeft;
+                            lp.x = dockLeft ? edgeMargin : maxX;
+                            if (dm.heightPixels > 0) {
+                                sFabYFraction = Math.max(0.08f, Math.min(0.92f,
+                                        (lp.y + fabSize / 2f) / dm.heightPixels));
+                            }
+                            try {
+                                wm.updateViewLayout(v, lp);
+                            } catch (Throwable ignored) {
+                            }
+                        } else if (event.getAction() == MotionEvent.ACTION_UP) {
                             Activity target = (sCurrentActivityRef != null && sCurrentActivityRef.get() != null) ? sCurrentActivityRef.get() : activity;
                             AdHookLog.i(TAG + " FAB clicked -> toggleInspectMode on " + target.getClass().getSimpleName());
                             toggleInspectMode(target, packageName);
@@ -643,6 +682,8 @@ public final class VisualInspector {
             this.activity = activity;
             this.packageName = packageName;
             setWillNotDraw(false);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
 
             highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             highlightPaint.setColor(Color.RED);
@@ -654,6 +695,69 @@ public final class VisualInspector {
             fillPaint.setStyle(Paint.Style.FILL);
 
             setupControlBar();
+            setupWindowInsetsHandling();
+        }
+
+        private void setupWindowInsetsHandling() {
+            setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets sys = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+                android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+                if (controlBar != null && controlBar.getLayoutParams() instanceof FrameLayout.LayoutParams barLp) {
+                    int safeBottom = dp2px(activity, 16) + sys.bottom;
+                    int safeSide = dp2px(activity, 12);
+                    if (barLp.bottomMargin != safeBottom
+                            || barLp.leftMargin != safeSide + sys.left
+                            || barLp.rightMargin != safeSide + sys.right) {
+                        barLp.setMargins(safeSide + sys.left, 0, safeSide + sys.right, safeBottom);
+                        controlBar.setLayoutParams(barLp);
+                    }
+                }
+                if (modalLayer != null) {
+                    int bottomInset = Math.max(sys.bottom, ime.bottom);
+                    modalLayer.setPadding(
+                            sys.left,
+                            sys.top + dp2px(activity, 12),
+                            sys.right,
+                            bottomInset + dp2px(activity, 12)
+                    );
+                }
+                return insets;
+            });
+        }
+
+        private void closeModalLayer() {
+            if (this.modalLayer != null) {
+                try {
+                    android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
+                            activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.hideSoftInputFromWindow(getWindowToken(), 0);
+                    }
+                } catch (Throwable ignored) {
+                }
+                removeView(this.modalLayer);
+                this.modalLayer = null;
+            }
+            if (controlBar != null) {
+                controlBar.setVisibility(View.VISIBLE);
+            }
+            requestFocus();
+            invalidate();
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+            if (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    if (modalLayer != null && modalLayer.getVisibility() == View.VISIBLE) {
+                        closeModalLayer();
+                    } else {
+                        dismissOverlay(activity);
+                    }
+                }
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
         }
 
         private void setupControlBar() {
@@ -1270,8 +1374,7 @@ public final class VisualInspector {
                 final TextView tvScopeWarning = new TextView(activity);
                 tvScopeWarning.setTextSize(11);
                 tvScopeWarning.setTextColor(Color.parseColor("#FDE047")); // 黄色提示文字
-                tvScopeWarning.setSingleLine(true);
-                tvScopeWarning.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tvScopeWarning.setLineSpacing(dp2px(activity, 2), 1.0f);
                 tvScopeWarning.setPadding(0, dp2px(activity, 6), 0, 0);
                 tvScopeWarning.setText("提示：仅隐藏文字会残留图标与箭头，建议选【折叠整行卡片】彻底消除。");
                 tvScopeWarning.setVisibility(View.GONE);
@@ -1287,11 +1390,11 @@ public final class VisualInspector {
                     container.addView(tvScopeWarning);
                 }
 
-                // 目标值展示框
+                // 目标值展示框（最多两行，防止过长单行截断核心前缀）
                 final TextView tvTargetPreview = new TextView(activity);
                 tvTargetPreview.setTextSize(12);
                 tvTargetPreview.setTextColor(Color.parseColor("#67E8F9"));
-                tvTargetPreview.setSingleLine(true);
+                tvTargetPreview.setMaxLines(2);
                 tvTargetPreview.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 tvTargetPreview.setPadding(dp2px(activity, 10), dp2px(activity, 8), dp2px(activity, 10), dp2px(activity, 8));
 
@@ -1306,12 +1409,11 @@ public final class VisualInspector {
                 previewLp.bottomMargin = dp2px(activity, 6);
                 container.addView(tvTargetPreview, previewLp);
 
-                // 高危警告提示卡片（默认隐藏）
+                // 高危警告提示卡片（多行完整展示，绝不截断安全警告）
                 final TextView tvDangerWarning = new TextView(activity);
                 tvDangerWarning.setTextSize(11);
                 tvDangerWarning.setTextColor(Color.parseColor("#FCA5A5")); // 淡红报警文字
-                tvDangerWarning.setSingleLine(true);
-                tvDangerWarning.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tvDangerWarning.setLineSpacing(dp2px(activity, 2), 1.0f);
                 tvDangerWarning.setPadding(dp2px(activity, 10), dp2px(activity, 8), dp2px(activity, 10), dp2px(activity, 8));
                 GradientDrawable dangerBg = new GradientDrawable();
                 dangerBg.setColor(Color.parseColor("#33B91C1C")); // 半透明暗红底色
@@ -1351,7 +1453,7 @@ public final class VisualInspector {
                 });
                 container.addView(input);
 
-                // 底部操作按钮行
+                // 底部操作按钮行：取消 | 保存并继续 | 保存并查看
                 LinearLayout btnRow = new LinearLayout(activity);
                 btnRow.setOrientation(LinearLayout.HORIZONTAL);
                 btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -1359,24 +1461,39 @@ public final class VisualInspector {
 
                 TextView btnCancel = new TextView(activity);
                 btnCancel.setText("取消");
-                btnCancel.setTextSize(14);
+                btnCancel.setTextSize(13);
                 btnCancel.setTextColor(Color.parseColor("#9CA3AF"));
-                btnCancel.setPadding(dp2px(activity, 16), dp2px(activity, 8), dp2px(activity, 16), dp2px(activity, 8));
+                btnCancel.setPadding(dp2px(activity, 12), dp2px(activity, 9), dp2px(activity, 12), dp2px(activity, 9));
 
-                final TextView btnSave = new TextView(activity);
-                btnSave.setText("保存规则");
-                btnSave.setTextSize(14);
-                btnSave.setTextColor(Color.WHITE);
-                btnSave.setTypeface(null, android.graphics.Typeface.BOLD);
-                btnSave.setPadding(dp2px(activity, 18), dp2px(activity, 8), dp2px(activity, 18), dp2px(activity, 8));
+                final TextView btnSaveContinue = new TextView(activity);
+                btnSaveContinue.setText("保存并继续");
+                btnSaveContinue.setTextSize(13);
+                btnSaveContinue.setTextColor(Color.WHITE);
+                btnSaveContinue.setTypeface(null, android.graphics.Typeface.BOLD);
+                btnSaveContinue.setPadding(dp2px(activity, 12), dp2px(activity, 9), dp2px(activity, 12), dp2px(activity, 9));
+                final GradientDrawable saveContinueBg = new GradientDrawable();
+                saveContinueBg.setColor(Color.parseColor("#0284C7"));
+                saveContinueBg.setCornerRadius(dp2px(activity, 8));
+                btnSaveContinue.setBackground(saveContinueBg);
+                LinearLayout.LayoutParams continueLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                continueLp.rightMargin = dp2px(activity, 8);
+                btnSaveContinue.setLayoutParams(continueLp);
 
-                final GradientDrawable saveBg = new GradientDrawable();
-                saveBg.setColor(Color.parseColor("#15803D")); // 翠绿可保存状态
-                saveBg.setCornerRadius(dp2px(activity, 8));
-                btnSave.setBackground(saveBg);
+                final TextView btnSaveView = new TextView(activity);
+                btnSaveView.setText("保存并查看");
+                btnSaveView.setTextSize(13);
+                btnSaveView.setTextColor(Color.WHITE);
+                btnSaveView.setTypeface(null, android.graphics.Typeface.BOLD);
+                btnSaveView.setPadding(dp2px(activity, 14), dp2px(activity, 9), dp2px(activity, 14), dp2px(activity, 9));
+                final GradientDrawable saveViewBg = new GradientDrawable();
+                saveViewBg.setColor(Color.parseColor("#15803D")); // 翠绿主操作
+                saveViewBg.setCornerRadius(dp2px(activity, 8));
+                btnSaveView.setBackground(saveViewBg);
 
                 btnRow.addView(btnCancel);
-                btnRow.addView(btnSave);
+                btnRow.addView(btnSaveContinue);
+                btnRow.addView(btnSaveView);
                 container.addView(btnRow);
 
                 // 刷新全量状态联动的闭包函数
@@ -1415,12 +1532,16 @@ public final class VisualInspector {
                         if (isDangerous) {
                             tvDangerWarning.setVisibility(View.VISIBLE);
                             tvDangerWarning.setText("通用容器类名，按类名折叠将误杀同类条目，已禁止保存。");
-                            btnSave.setEnabled(false);
-                            saveBg.setColor(Color.parseColor("#4B5563")); // 禁用灰色
+                            btnSaveContinue.setEnabled(false);
+                            btnSaveView.setEnabled(false);
+                            saveContinueBg.setColor(Color.parseColor("#4B5563"));
+                            saveViewBg.setColor(Color.parseColor("#4B5563"));
                         } else {
                             tvDangerWarning.setVisibility(View.GONE);
-                            btnSave.setEnabled(true);
-                            saveBg.setColor(Color.parseColor("#15803D")); // 翠绿可用
+                            btnSaveContinue.setEnabled(true);
+                            btnSaveView.setEnabled(true);
+                            saveContinueBg.setColor(Color.parseColor("#0284C7"));
+                            saveViewBg.setColor(Color.parseColor("#15803D"));
                         }
 
                         // 若用户未手动改过名称，根据特征智能生成优雅名称
@@ -1440,7 +1561,6 @@ public final class VisualInspector {
                                 suggestedName = "折叠 " + generateDefaultRuleName(target, type);
                             }
                             input.setText(suggestedName);
-                            input.selectAll();
                         }
                     }
                 };
@@ -1485,28 +1605,31 @@ public final class VisualInspector {
                     this.modalLayer = null;
                 }
 
+                // 外层包裹 ScrollView 配合模态层软键盘 Insets 避让，确保小屏/横屏下按钮始终可触达
+                android.widget.ScrollView cardScroll = new android.widget.ScrollView(activity);
+                cardScroll.setFillViewport(false);
+                cardScroll.setVerticalScrollBarEnabled(false);
+                cardScroll.addView(container, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                ));
+
                 // 构建全屏模态遮罩层 (深色半透明背景，拦截点击防穿透，完全内嵌在 Overlay 中免除系统 Window Token 依赖)
                 final FrameLayout layer = new FrameLayout(activity);
                 layer.setBackgroundColor(Color.parseColor("#B3000000"));
                 layer.setClickable(true);
                 layer.setFocusable(true);
+                layer.setFocusableInTouchMode(true);
 
                 FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
                         (int) (activity.getResources().getDisplayMetrics().widthPixels * 0.94f),
                         ViewGroup.LayoutParams.WRAP_CONTENT
                 );
                 cardLp.gravity = Gravity.CENTER;
-                layer.addView(container, cardLp);
+                layer.addView(cardScroll, cardLp);
 
                 // 点击模态卡片外部遮罩取消
-                layer.setOnClickListener(v -> {
-                    if (this.modalLayer != null) {
-                        removeView(this.modalLayer);
-                        this.modalLayer = null;
-                    }
-                    controlBar.setVisibility(View.VISIBLE);
-                    invalidate();
-                });
+                layer.setOnClickListener(v -> closeModalLayer());
                 container.setOnClickListener(v -> {}); // 消费卡片内点击，防误触外层遮罩
 
                 // 隐藏底部控制栏，将全屏模态层添加为当前 Overlay 的顶层子 View
@@ -1516,17 +1639,12 @@ public final class VisualInspector {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                 ));
+                requestApplyInsets();
+                layer.requestFocus();
 
-                btnCancel.setOnClickListener(v -> {
-                    if (this.modalLayer != null) {
-                        removeView(this.modalLayer);
-                        this.modalLayer = null;
-                    }
-                    controlBar.setVisibility(View.VISIBLE);
-                    invalidate();
-                });
+                btnCancel.setOnClickListener(v -> closeModalLayer());
 
-                btnSave.setOnClickListener(v -> {
+                final java.util.function.Consumer<Boolean> commitSave = (openDetailAfterSave) -> {
                     if (!isInspectorEnabledCached(packageName)) {
                         dismissAll(activity);
                         return;
@@ -1543,7 +1661,8 @@ public final class VisualInspector {
                             currentDepth[0]
                     );
 
-                    btnSave.setEnabled(false);
+                    btnSaveContinue.setEnabled(false);
+                    btnSaveView.setEnabled(false);
                     SAVE_EXECUTOR.execute(() -> {
                         boolean saved = false;
                         try {
@@ -1556,37 +1675,41 @@ public final class VisualInspector {
                         final boolean success = saved;
                         activity.runOnUiThread(() -> {
                             if (activity.isFinishing() || activity.isDestroyed()) return;
-                            btnSave.setEnabled(true);
+                            btnSaveContinue.setEnabled(true);
+                            btnSaveView.setEnabled(true);
                             if (!success) {
                                 Toast.makeText(activity, "规则保存失败，请确认配置访问授权后重试", Toast.LENGTH_LONG).show();
                                 return;
                             }
+                            if (isTestCollapsed && targetView != null) {
+                                ViewCollapser.restore(targetView, previewOwner);
+                                isTestCollapsed = false;
+                            }
                             if (isInspectorEnabledCached(packageName)) {
                                 com.adhook.engine.CustomRuleEngine.matchAndApply(packageName, targetView);
                             }
-                            if (this.modalLayer != null) {
-                                removeView(this.modalLayer);
-                                this.modalLayer = null;
+                            if (openDetailAfterSave) {
+                                closeModalLayer();
+                                dismissOverlay(activity);
+                                switchToADHookDetail();
+                            } else {
+                                selectedView = null;
+                                highlightRect.setEmpty();
+                                candidateList.clear();
+                                selectionHistory.clear();
+                                if (btnCollapse != null) btnCollapse.setText("折叠测试");
+                                if (tvViewInfo != null) {
+                                    tvViewInfo.setText("已保存规则 · 请继续点击其他广告 View");
+                                }
+                                closeModalLayer();
+                                Toast.makeText(activity, "已保存规则，可继续在当前页拾取", Toast.LENGTH_SHORT).show();
                             }
-                            dismissOverlay(activity);
-                            // Provider 已授权保存成功；回跳只展示，不通过外部 Intent 写配置。
-                            switchToADHookDetail(rule);
                         });
                     });
-                });
+                };
 
-                // 自动拉起输入框焦点与软键盘
-                input.postDelayed(() -> {
-                    input.requestFocus();
-                    try {
-                        android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager)
-                                activity.getSystemService(Context.INPUT_METHOD_SERVICE);
-                        if (imm != null) {
-                            imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }, 120);
+                btnSaveContinue.setOnClickListener(v -> commitSave.accept(false));
+                btnSaveView.setOnClickListener(v -> commitSave.accept(true));
             } catch (Throwable t) {
                 AdHookLog.e(TAG + " showDarkRuleNameDialog failed", t);
                 controlBar.setVisibility(View.VISIBLE);
@@ -1628,14 +1751,11 @@ public final class VisualInspector {
             btn.setBackground(gd);
         }
 
-        private void switchToADHookDetail(CustomRule rule) {
+        private void switchToADHookDetail() {
             try {
                 Intent backIntent = new Intent();
                 backIntent.setComponent(new android.content.ComponentName("com.adhook", "com.adhook.ui.AppDetailActivity"));
                 backIntent.putExtra("package_name", packageName);
-                if (rule != null) {
-                    backIntent.putExtra("pending_rule_json", rule.toJson().toString());
-                }
                 backIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 activity.startActivity(backIntent);
             } catch (Throwable t) {

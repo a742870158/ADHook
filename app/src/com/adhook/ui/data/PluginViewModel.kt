@@ -41,6 +41,9 @@ data class PluginUiState(
     val detail: PluginDetailUi? = null,
     val detailLoading: Boolean = false,
     val detailError: String? = null,
+    /** Currently opened market-plugin detail; zip manifest/README is inspected lazily on IO. */
+    val marketDetail: MarketDetailUi? = null,
+    val marketDetailLoading: Boolean = false,
     /** 安装/卸载成功后自增，供外壳刷新依赖插件目录的应用列表。 */
     val catalogRevision: Long = 0L
 )
@@ -54,6 +57,7 @@ class PluginViewModel(
     val state: StateFlow<PluginUiState> = mutableState
     private var refreshJob: Job? = null
     private var detailJob: Job? = null
+    private var marketDetailJob: Job? = null
     private var generation = 0L
     private var pendingFile: File? = null
     private var pendingMarket: MarketEntryUi? = null
@@ -74,8 +78,12 @@ class PluginViewModel(
                 val publication = repository.publicationState()
                 val developerMode = repository.isDeveloperMode()
                 if (request == generation) {
-                    update {
-                        it.copy(
+                    update { current ->
+                        val refreshedMarketDetail = current.marketDetail?.let { opened ->
+                            market.entries.firstOrNull { it.id == opened.entry.id }
+                                ?.let { latestEntry -> opened.copy(entry = latestEntry) }
+                        }
+                        current.copy(
                             loading = false,
                             installed = installed,
                             storeWarnings = warnings,
@@ -83,7 +91,8 @@ class PluginViewModel(
                             sources = sources,
                             market = market,
                             publicationState = publication,
-                            developerMode = developerMode
+                            developerMode = developerMode,
+                            marketDetail = refreshedMarketDetail
                         )
                     }
                 }
@@ -120,6 +129,58 @@ class PluginViewModel(
     fun closeDetail() {
         detailJob?.cancel()
         update { it.copy(detail = null, detailLoading = false, detailError = null) }
+    }
+
+    /** Opens the detail page for a market listing, immediately showing index metadata while loading features & README. */
+    fun openMarketDetail(entry: MarketEntryUi, forceReload: Boolean = false) {
+        val current = mutableState.value.marketDetail
+        if (!forceReload && current != null && current.entry.id == entry.id
+            && current.entry.sha256 == entry.sha256 && current.inspectedFromPackage
+        ) {
+            update { it.copy(marketDetail = current.copy(entry = entry), marketDetailLoading = false) }
+            return
+        }
+        marketDetailJob?.cancel()
+        update {
+            it.copy(
+                marketDetail = MarketDetailUi(entry = entry),
+                marketDetailLoading = true
+            )
+        }
+        marketDetailJob = scope.launch {
+            try {
+                val loaded = repository.marketDetail(entry)
+                val latestEntry = mutableState.value.market.entries
+                    .firstOrNull { it.id == entry.id } ?: entry
+                update {
+                    if (it.marketDetail?.entry?.id == entry.id) {
+                        it.copy(
+                            marketDetail = loaded.copy(entry = latestEntry),
+                            marketDetailLoading = false
+                        )
+                    } else it
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                update {
+                    if (it.marketDetail?.entry?.id == entry.id) {
+                        it.copy(
+                            marketDetail = MarketDetailUi(
+                                entry = entry,
+                                packageLoadError = failure.message ?: "市场插件详情加载失败"
+                            ),
+                            marketDetailLoading = false
+                        )
+                    } else it
+                }
+            }
+        }
+    }
+
+    fun closeMarketDetail() {
+        marketDetailJob?.cancel()
+        update { it.copy(marketDetail = null, marketDetailLoading = false) }
     }
 
     /** [force] downloads every enabled source; without it only the last successful cache is read. */
@@ -387,6 +448,7 @@ class PluginViewModel(
         ++generation
         refreshJob?.cancel()
         detailJob?.cancel()
+        marketDetailJob?.cancel()
         super.onCleared()
     }
 }

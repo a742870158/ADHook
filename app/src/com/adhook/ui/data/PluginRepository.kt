@@ -76,6 +76,18 @@ data class PluginDetailUi(
     val readmeError: String?
 )
 
+data class MarketDetailUi(
+    val entry: MarketEntryUi,
+    val description: String = entry.summary,
+    val authorUrl: String = "",
+    val targets: List<PluginTarget> = emptyList(),
+    val features: List<PluginFeature> = emptyList(),
+    val readme: String = "",
+    val readmeError: String? = null,
+    val packageLoadError: String? = null,
+    val inspectedFromPackage: Boolean = false
+)
+
 data class MarketSourceUi(
     val id: Long,
     val name: String,
@@ -214,6 +226,9 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
     private val writes = Mutex()
     private val importDirectory by lazy {
         File(appContext.cacheDir, "plugin-import").apply { mkdirs() }
+    }
+    private val marketDetailCacheDirectory by lazy {
+        File(appContext.cacheDir, "plugin-market-detail").apply { mkdirs() }
     }
 
     // ----- installed plugins -------------------------------------------------
@@ -426,7 +441,103 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
         }
     }
 
-    /** Downloads the listed release, validates it against the listing, and keeps it for install. */
+    /**
+     * Inspects a market entry's full manifest (features, targets, description) and Markdown README
+     * without installing or touching any host/store state. Reuses local installation when the same
+     * versionCode is already installed, or caches the SHA-256-verified zip in [cacheDir] so a
+     * follow-up install avoids downloading a second time.
+     */
+    suspend fun marketDetail(entry: MarketEntryUi): MarketDetailUi = withContext(io) {
+        val installed = pluginStore.find(entry.id)
+        if (installed != null && installed.versionCode == entry.versionCode) {
+            val manifest = try {
+                PluginManifest.parse(JSONObject(installed.manifestJson))
+            } catch (_: RuntimeException) {
+                null
+            }
+            val readme = readReadme(installed, manifest)
+            return@withContext MarketDetailUi(
+                entry = entry,
+                description = installed.description.ifBlank { entry.summary },
+                authorUrl = manifest?.authorUrl.orEmpty(),
+                targets = installed.targets,
+                features = installed.features,
+                readme = readme.first,
+                readmeError = readme.second,
+                inspectedFromPackage = true
+            )
+        }
+
+        val release = entry.release
+        val listing = entry.marketEntry
+        if (release == null || listing == null) {
+            return@withContext MarketDetailUi(
+                entry = entry,
+                packageLoadError = InstallError.MARKET_RELEASE_MISSING.userMessage()
+            )
+        }
+        if (!PluginConstants.isValidHttpUrl(entry.zipUrl)) {
+            return@withContext MarketDetailUi(
+                entry = entry,
+                packageLoadError = "市场插件包地址无效"
+            )
+        }
+
+        val bytes = try {
+            getOrDownloadMarketZipBytes(entry, release)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            return@withContext MarketDetailUi(
+                entry = entry,
+                packageLoadError = "获取插件包详情失败：${networkMessage(error)}"
+            )
+        }
+
+        val scratch = newImportFile("detail-${entry.id}")
+        try {
+            writeBytes(scratch, bytes)
+            val pkg = PluginZip.read(scratch)
+            if (!PluginSignature.verify(pkg)) {
+                invalidateMarketDetailCache(release.sha256)
+                return@withContext MarketDetailUi(
+                    entry = entry,
+                    packageLoadError = InstallError.BAD_SIGNATURE.userMessage()
+                )
+            }
+            val manifest = pkg.manifest
+            val policy = PluginMarketInstallPolicy.verify(manifest, listing, release.sha256)
+            if (!policy.isOk()) {
+                invalidateMarketDetailCache(release.sha256)
+                return@withContext MarketDetailUi(
+                    entry = entry,
+                    packageLoadError = "市场校验失败：${policy.userMessage()}"
+                )
+            }
+            val readmePair = readPackageReadme(pkg, manifest)
+            MarketDetailUi(
+                entry = entry,
+                description = manifest.description.ifBlank { entry.summary },
+                authorUrl = manifest.authorUrl,
+                targets = manifest.targets,
+                features = manifest.features,
+                readme = readmePair.first,
+                readmeError = readmePair.second,
+                inspectedFromPackage = true
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            MarketDetailUi(
+                entry = entry,
+                packageLoadError = "解析插件包失败：${readableMessage(error)}"
+            )
+        } finally {
+            scratch.delete()
+        }
+    }
+
+    /** Downloads the listed release (or reuses verified detail cache), validates it, and keeps it for install. */
     suspend fun previewMarket(entry: MarketEntryUi): Result<PluginImportFile> = withContext(io) {
         val release = entry.release
         val listing = entry.marketEntry
@@ -437,7 +548,7 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
             return@withContext failureOf("MARKET_RELEASE_MISSING", "市场插件包地址无效")
         }
         val bytes = try {
-            marketClient.downloadZip(entry.zipUrl, release.size, release.sha256)
+            getOrDownloadMarketZipBytes(entry, release)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: IOException) {
@@ -455,11 +566,13 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
             val preview = toPreview(preflight)
             val manifest = preflight.manifest
             if (manifest == null) {
+                invalidateMarketDetailCache(release.sha256)
                 // Keep the blocked preview: the dialog explains the exact rejection reason.
                 return@withLock Result.success(PluginImportFile(preview, file))
             }
             val policy = PluginMarketInstallPolicy.verify(manifest, listing, preflight.zipSha256)
             if (!policy.isOk()) {
+                invalidateMarketDetailCache(release.sha256)
                 file.delete()
                 return@withLock failureOf(policy.name, "市场校验失败：${policy.userMessage()}")
             }
@@ -616,6 +729,69 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
         lastUpdated = lastUpdated,
         lastError = lastError
     )
+
+    private fun readPackageReadme(
+        pkg: com.adhook.plugin.PluginPackage,
+        manifest: PluginManifest
+    ): Pair<String, String?> {
+        val relative = manifest.readme.orEmpty()
+        if (relative.isBlank()) return "" to null
+        val bytes = pkg.assets["assets/$relative"] ?: return "" to "README 文件缺失"
+        if (bytes.size > PluginConstants.MAX_README_BYTES) return "" to "README 超过大小上限"
+        return bytes.toString(StandardCharsets.UTF_8) to null
+    }
+
+    private fun getOrDownloadMarketZipBytes(
+        entry: MarketEntryUi,
+        release: PluginMarketRelease
+    ): ByteArray {
+        val sha = release.sha256.lowercase(Locale.ROOT)
+        if (PluginConstants.isHexSha256(sha)) {
+            pruneMarketDetailCache()
+            val cached = File(marketDetailCacheDirectory, "$sha.zip")
+            if (cached.isFile && cached.length() == release.size) {
+                val cachedBytes = runCatching { cached.readBytes() }.getOrNull()
+                if (cachedBytes != null && cachedBytes.size.toLong() == release.size
+                    && sha256Hex(cachedBytes).equals(sha, ignoreCase = true)
+                ) {
+                    cached.setLastModified(System.currentTimeMillis())
+                    return cachedBytes
+                }
+                cached.delete()
+            }
+        }
+        val downloaded = marketClient.downloadZip(entry.zipUrl, release.size, release.sha256)
+        if (PluginConstants.isHexSha256(sha)) {
+            runCatching {
+                marketDetailCacheDirectory.mkdirs()
+                val cached = File(marketDetailCacheDirectory, "$sha.zip")
+                writeBytes(cached, downloaded)
+            }
+        }
+        return downloaded
+    }
+
+    private fun invalidateMarketDetailCache(sha256: String) {
+        val sha = sha256.lowercase(Locale.ROOT)
+        if (!PluginConstants.isHexSha256(sha)) return
+        runCatching { File(marketDetailCacheDirectory, "$sha.zip").delete() }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun pruneMarketDetailCache() {
+        val cutoff = System.currentTimeMillis() - 3L * 24L * 60L * 60L * 1000L
+        val files = marketDetailCacheDirectory.listFiles()?.filter { it.isFile }.orEmpty()
+        files.filter { it.lastModified() < cutoff }.forEach { it.delete() }
+        val remaining = marketDetailCacheDirectory.listFiles()?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (remaining.size > 8) {
+            remaining.drop(8).forEach { it.delete() }
+        }
+    }
 
     private fun readReadme(plugin: InstalledPlugin, manifest: PluginManifest?): Pair<String, String?> {
         val relative = manifest?.readme.orEmpty()

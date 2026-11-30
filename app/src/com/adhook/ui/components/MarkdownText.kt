@@ -2,6 +2,7 @@ package com.adhook.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -9,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -30,11 +32,13 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
     val blocks = rememberMarkdownBlocks(markdown)
+    val linkColor = MaterialTheme.colorScheme.primary
+    val inlineCodeBg = MaterialTheme.colorScheme.surfaceVariant
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (block in blocks) {
             when (block) {
                 is MarkdownBlock.Heading -> Text(
-                    text = inlineMarkdown(block.text),
+                    text = inlineMarkdown(block.text, linkColor, inlineCodeBg),
                     style = when (block.level) {
                         1 -> MaterialTheme.typography.headlineSmall
                         2 -> MaterialTheme.typography.titleLarge
@@ -45,8 +49,10 @@ fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 is MarkdownBlock.Paragraph -> InlineMarkdown(block.text)
-                is MarkdownBlock.Quote -> Row(Modifier.fillMaxWidth()) {
-                    Box(Modifier.width(3.dp).height(20.dp)
+                is MarkdownBlock.Quote -> Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                ) {
+                    Box(Modifier.width(3.dp).fillMaxHeight()
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)))
                     Spacer(Modifier.width(8.dp))
                     InlineMarkdown(block.text, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -76,6 +82,7 @@ fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
                 is MarkdownBlock.Code -> Text(
                     text = block.text,
                     modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(10.dp),
                     style = MaterialTheme.typography.bodySmall,
@@ -93,7 +100,11 @@ fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
 @Composable
 private fun InlineMarkdown(text: String, color: Color = MaterialTheme.colorScheme.onSurface) {
     val uriHandler = LocalUriHandler.current
-    val annotated = inlineMarkdown(text)
+    val linkColor = MaterialTheme.colorScheme.primary
+    val inlineCodeBg = MaterialTheme.colorScheme.surfaceVariant
+    val annotated = remember(text, linkColor, inlineCodeBg) {
+        inlineMarkdown(text, linkColor, inlineCodeBg)
+    }
     ClickableText(
         text = annotated,
         style = MaterialTheme.typography.bodyMedium.copy(color = color),
@@ -201,7 +212,11 @@ private fun parseMarkdown(source: String): List<MarkdownBlock> {
     return blocks
 }
 
-private fun inlineMarkdown(source: String): AnnotatedString = buildAnnotatedString {
+private fun inlineMarkdown(
+    source: String,
+    linkColor: Color,
+    inlineCodeBackground: Color
+): AnnotatedString = buildAnnotatedString {
     var index = 0
     while (index < source.length) {
         if ((source[index] == '!' || source[index] == '[') && source.startsWith("[", index + if (source[index] == '!') 1 else 0)) {
@@ -217,7 +232,7 @@ private fun inlineMarkdown(source: String): AnnotatedString = buildAnnotatedStri
                     append(label)
                     if (isHttpUrl(url)) {
                         addStringAnnotation("URL", url, start, length)
-                        addStyle(SpanStyle(color = Color(0xFF64B5F6),
+                        addStyle(SpanStyle(color = linkColor,
                             textDecoration = TextDecoration.Underline), start, length)
                     }
                     index = urlEnd + 1
@@ -229,9 +244,9 @@ private fun inlineMarkdown(source: String): AnnotatedString = buildAnnotatedStri
             val end = source.indexOf('`', index + 1)
             if (end > index + 1) {
                 val start = length
-                append(source.substring(index + 1, end))
+                append(" " + source.substring(index + 1, end) + " ")
                 addStyle(SpanStyle(fontFamily = FontFamily.Monospace,
-                    background = Color.White.copy(alpha = 0.10f)), start, length)
+                    background = inlineCodeBackground), start, length)
                 index = end + 1
                 continue
             }

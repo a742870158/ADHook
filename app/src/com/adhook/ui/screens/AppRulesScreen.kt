@@ -1,13 +1,12 @@
 package com.adhook.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,26 +24,62 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.adhook.config.RemotePublicationState
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
 
+private const val FILTER_ALL = 0
+private const val FILTER_PLUGIN = 1
+private const val FILTER_CUSTOM = 2
+private const val FILTER_INSPECTOR = 3
+
 /**
- * Tab 2: 应用页面（合并单一列表，适配优先，支持下拉刷新）
+ * Tab 1: 应用页面（官方 OutlinedTextField 搜索 + FilterChip 快捷过滤 + 下拉刷新）
  */
 @Composable
 fun AppRulesPage(
     paddingValues: PaddingValues,
-    appList: List<AppHookItemState>,
+    allApps: List<AppHookItemState>,
+    loading: Boolean,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onClearFocus: () -> Unit,
+    selectedFilter: Int,
+    onFilterSelected: (Int) -> Unit,
     onOpenAppDetail: (String, String) -> Unit,
     repository: ConsoleRepository,
     pluginCount: Int = 0,
+    serviceAvailable: Boolean = true,
+    remotePublication: RemotePublicationState? = null,
     refreshing: Boolean = false,
     onRefresh: () -> Unit = {}
 ) {
+    val pluginAppsCount = remember(allApps) { allApps.count { it.pluginId != null } }
+    val customAppsCount = remember(allApps) { allApps.count { it.customCount > 0 } }
+    val inspectorAppsCount = remember(allApps) { allApps.count { it.isInspectorOn } }
+
+    val appList = remember(allApps, searchQuery, selectedFilter) {
+        allApps.filter { app ->
+            val matchesFilter = when (selectedFilter) {
+                FILTER_PLUGIN -> app.pluginId != null
+                FILTER_CUSTOM -> app.customCount > 0
+                FILTER_INSPECTOR -> app.isInspectorOn
+                else -> true
+            }
+            val matchesQuery = searchQuery.isBlank()
+                || app.appName.contains(searchQuery, ignoreCase = true)
+                || app.pkg.contains(searchQuery, ignoreCase = true)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    val showStatusWarning = !loading && hasModuleStatusWarning(
+        serviceAvailable = serviceAvailable,
+        configPublication = remotePublication,
+        installedPluginCount = pluginCount
+    )
+
     AdPullToRefreshBox(
         refreshing = refreshing,
         onRefresh = onRefresh,
@@ -54,137 +89,185 @@ fun AppRulesPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                Spacer(modifier = Modifier.height(4.dp))
-                AdSectionHeader(
-                    title = "本机应用",
-                    trailingText = "插件 $pluginCount · 共 ${appList.size} 个应用"
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 现代精致微圆角填充搜索栏
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 2.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "搜索",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = "搜索应用名称或包名...",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                )
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = onSearchQueryChange,
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 14.sp
-                                ),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { onClearFocus() })
-                            )
-                        }
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = onClearSearch,
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "清空",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (appList.isEmpty()) {
+            if (showStatusWarning) {
                 item {
-                    AdCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Apps,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = if (searchQuery.isNotBlank()) "没有匹配的应用" else "正在扫描本机应用…",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (searchQuery.isNotBlank()) {
-                                    "换个关键词试试，或在应用详情页确认插件已安装。"
-                                } else {
-                                    "扫描完成后会在这里列出可托管的应用；也可以下拉刷新。"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (searchQuery.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                TextButton(onClick = onClearSearch) { Text("清空搜索") }
-                            }
-                        }
-                    }
-                }
-            } else {
-                // 单一合并应用列表（适配应用优先置顶，其余紧跟在下方）
-                items(appList, key = { it.pkg }) { appItem ->
-                    AppListItemCard(
-                        item = appItem,
-                        repository = repository,
-                        onClick = {
-                            onOpenAppDetail(appItem.pkg, appItem.appName)
-                        }
+                    AdModuleStatusCard(
+                        serviceAvailable = serviceAvailable,
+                        configPublication = remotePublication,
+                        installedPluginCount = pluginCount,
+                        compactOnlyOnWarning = true
                     )
                 }
             }
 
             item {
-                Spacer(modifier = Modifier.height(32.dp))
+                AdSectionHeader(
+                    title = "本机应用",
+                    trailingText = "插件 $pluginCount · 共 ${allApps.size} 个应用"
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Material 3 官方 OutlinedTextField 搜索框
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "搜索应用名称或包名…",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "搜索"
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = onClearSearch) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "清空搜索"
+                                )
+                            }
+                        }
+                    } else null,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onClearFocus() })
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Material 3 官方 FilterChip 快捷分类过滤栏
+                val filterOptions = listOf(
+                    FILTER_ALL to "全部 (${allApps.size})",
+                    FILTER_PLUGIN to "插件适配 ($pluginAppsCount)",
+                    FILTER_CUSTOM to "有规则 ($customAppsCount)",
+                    FILTER_INSPECTOR to "拾取开启 ($inspectorAppsCount)"
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(filterOptions, key = { it.first }) { (filterKey, label) ->
+                        val selected = selectedFilter == filterKey
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onFilterSelected(if (selected && filterKey != FILTER_ALL) FILTER_ALL else filterKey) },
+                            label = { Text(label, fontSize = 12.5.sp) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Done,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize)
+                                    )
+                                }
+                            } else null
+                        )
+                    }
+                }
+            }
+
+            when {
+                loading && allApps.isEmpty() -> {
+                    item {
+                        AdCard {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "正在扫描本机可托管应用…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                appList.isEmpty() -> {
+                    val hasFilterOrSearch = searchQuery.isNotBlank() || selectedFilter != FILTER_ALL
+                    item {
+                        AdCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Apps,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = if (hasFilterOrSearch) "没有匹配的应用" else "暂未发现可托管的应用",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (hasFilterOrSearch) {
+                                        "换个关键词或切换筛选标签试试。"
+                                    } else {
+                                        "可下拉刷新重新扫描本机已安装应用。"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (hasFilterOrSearch) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    TextButton(onClick = {
+                                        onClearSearch()
+                                        onFilterSelected(FILTER_ALL)
+                                    }) {
+                                        Text("重置搜索与筛选")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    items(appList, key = { it.pkg }) { appItem ->
+                        AppListItemCard(
+                            item = appItem,
+                            repository = repository,
+                            onClick = {
+                                onOpenAppDetail(appItem.pkg, appItem.appName)
+                            }
+                        )
+                    }
+                }
             }
         }
     }
 }
+
 /**
  * 应用项卡片
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppListItemCard(
     item: AppHookItemState,
@@ -199,7 +282,6 @@ fun AppListItemCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 图标容器
             if (iconBitmap != null) {
                 Image(
                     bitmap = iconBitmap!!,
@@ -226,9 +308,11 @@ fun AppListItemCard(
 
             Spacer(modifier = Modifier.width(14.dp))
 
-            // 文本信息
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = item.appName,
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -237,16 +321,17 @@ fun AppListItemCard(
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (item.pluginId != null) {
-                        Spacer(modifier = Modifier.width(6.dp))
                         AdBadge(
                             text = "插件 v${item.pluginVersion.orEmpty()}",
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             textColor = MaterialTheme.colorScheme.primary
                         )
+                    }
+                    if (item.isInspectorOn) {
+                        AdBadge(text = "拾取开启")
                     }
                 }
 
@@ -271,12 +356,6 @@ fun AppListItemCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-
-            // 拾取开启胶囊（使用精致矮版微标签）
-            if (item.isInspectorOn) {
-                Spacer(modifier = Modifier.width(8.dp))
-                AdBadge(text = "拾取开启")
             }
 
             Spacer(modifier = Modifier.width(4.dp))

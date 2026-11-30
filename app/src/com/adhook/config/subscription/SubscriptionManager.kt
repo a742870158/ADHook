@@ -134,6 +134,19 @@ class SubscriptionManager private constructor(context: Context) {
 
     companion object {
         const val LOCAL_SUBSCRIPTION_ID = 1L
+        val DANGEROUS_GENERIC_CLASSES = setOf(
+            "android.view.View",
+            "android.view.ViewGroup",
+            "android.widget.FrameLayout",
+            "android.widget.LinearLayout",
+            "android.widget.RelativeLayout",
+            "androidx.recyclerview.widget.RecyclerView",
+            "android.widget.ListView",
+            "android.widget.ScrollView",
+            "androidx.core.widget.NestedScrollView",
+            "androidx.constraintlayout.widget.ConstraintLayout",
+            "miuix.flexible.view.HyperCellLayout"
+        )
         @JvmStatic fun validateBackupJson(subsArr: JSONArray?, overrideObj: JSONObject?, metaObj: JSONObject?): Boolean =
             SubscriptionBackupCodec.validate(subsArr, overrideObj, metaObj)
         @Volatile private var instance: SubscriptionManager? = null
@@ -349,6 +362,51 @@ class SubscriptionManager private constructor(context: Context) {
     /** UI edits commit preference and projection together; no optimistic second ConfigManager save. */
     @Synchronized fun setRuleEnabled(pkg: String, id: String, enabled: Boolean): Boolean = editRule(pkg, id, enabled)
     @Synchronized fun removeRule(pkg: String, id: String): Boolean = editRule(pkg, id, null)
+
+    @Synchronized fun updatePickerRule(
+        pkg: String,
+        id: String,
+        name: String,
+        targetValue: String,
+        parentDepth: Int,
+        activityFilter: String,
+        maxTextLength: Int
+    ): Boolean {
+        val trimmedTarget = targetValue.trim()
+        val trimmedName = name.trim().ifEmpty { "自定义规则" }
+        val trimmedFilter = activityFilter.trim()
+        if (trimmedTarget.isEmpty() || trimmedTarget.length > 2000) return false
+        if (trimmedName.length > 200 || trimmedFilter.length > 512) return false
+        if (parentDepth !in -1..100 || maxTextLength !in 0..2000) return false
+        return sourceTransaction {
+            val cm = ConfigManager.getInstance(appContext)
+            synchronized(cm) {
+                if (!cm.awaitWriteQueueIdle()) return@synchronized false
+                val configs = cm.allAppConfigs
+                val snapshot = cm.snapshotAppConfigs()
+                var committed = false
+                try {
+                    val config = configs[pkg] ?: return@synchronized false
+                    val rule = config.customRules.firstOrNull { it.id == id } ?: return@synchronized false
+                    val isPicker = (rule.source == null || rule.source == CustomRule.SOURCE_PICKER)
+                        && RuleIdentity.fromRule(rule) == null
+                    if (!isPicker) return@synchronized false
+                    if (rule.type == CustomRule.TYPE_CLASS_NAME && trimmedTarget in DANGEROUS_GENERIC_CLASSES) {
+                        return@synchronized false
+                    }
+                    rule.name = trimmedName
+                    rule.targetValue = trimmedTarget
+                    rule.parentDepth = parentDepth
+                    rule.activityFilter = trimmedFilter
+                    rule.maxTextLength = if (rule.type == CustomRule.TYPE_TEXT) maxTextLength else 0
+                    committed = cm.saveSynchronously()
+                    committed
+                } finally {
+                    if (!committed) synchronized(configs) { configs.clear(); configs.putAll(snapshot) }
+                }
+            }
+        }
+    }
 
     private fun editRule(pkg: String, id: String, enabled: Boolean?): Boolean = sourceTransaction {
         val cm = ConfigManager.getInstance(appContext)

@@ -1,52 +1,26 @@
 package com.adhook.ui.screens
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.adhook.ui.components.*
-import com.adhook.ui.data.*
+import com.adhook.ui.components.AdBadge
+import com.adhook.ui.components.AdCard
 
 /**
- * Tab 0: 全局规则页面
- */
-@Composable
-fun GlobalRulesPage(
-    paddingValues: PaddingValues
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(paddingValues)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            AdSectionHeader(
-                title = "全局执行策略",
-                trailingText = "联盟覆盖"
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            GlobalPolicyCard()
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(32.dp))
-        }
-    }
-}
-
-/**
- * 全局策略卡片：底层通用 SDK 拦截的联盟覆盖列表。
+ * 底层通用 SDK 拦截的联盟覆盖卡片（已合并入「规则」页统一展示）。
  */
 @Composable
 fun GlobalPolicyCard() {
-    AdCard {
+    AdCard(contentPadding = PaddingValues(vertical = 6.dp)) {
         val sdks = listOf(
             "穿山甲联盟 (Pangle)" to "字节跳动全系开屏、信息流及激励广告",
             "腾讯优量汇 (GDT / 广点通)" to "腾讯联盟广告请求切断并安全快速回调",
@@ -59,33 +33,36 @@ fun GlobalPolicyCard() {
             "小米 Mimo 广告平台" to "小米商业化插屏与激励广告加载"
         )
         sdks.forEachIndexed { index, (name, description) ->
-            if (index > 0) HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            if (index > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                )
+            }
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = {
                     Text(
                         text = name,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                },
+                supportingContent = {
                     Text(
                         text = description,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                },
+                trailingContent = {
+                    AdBadge(
+                        text = "自动",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        textColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                AdBadge(
-                    text = "自动",
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    textColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            )
         }
     }
 }

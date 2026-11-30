@@ -1,7 +1,9 @@
 package com.adhook.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,6 +19,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.adhook.ui.data.*
 import com.adhook.ui.screens.*
 import com.adhook.ui.theme.ADHookTheme
+import kotlinx.coroutines.launch
 
 /** Exported for picker return navigation only. No Intent can write rules or grant a host. */
 class AppDetailActivity : ComponentActivity() {
@@ -36,8 +39,21 @@ class AppDetailActivity : ComponentActivity() {
         setContent {
             ADHookTheme {
                 val state by viewModel.state.collectAsState()
+                val snackbarHostState = remember { SnackbarHostState() }
+                val scope = rememberCoroutineScope()
+
+                val showMessage: (String) -> Unit = { msg ->
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
+
                 LaunchedEffect(state.error) {
-                    state.error?.let { Toast.makeText(this@AppDetailActivity, it, Toast.LENGTH_LONG).show(); viewModel.dismissError() }
+                    state.error?.let { showMessage(it); viewModel.dismissError() }
+                }
+                LaunchedEffect(state.notice) {
+                    state.notice?.let { showMessage(it); viewModel.dismissNotice() }
                 }
                 val snapshot = state.snapshot
                 LaunchedEffect(snapshot?.excludeFromRecents) {
@@ -46,15 +62,53 @@ class AppDetailActivity : ComponentActivity() {
                     }
                 }
                 if (snapshot == null) {
-                    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (state.loading) CircularProgressIndicator()
-                        else TextButton(onClick = { viewModel.refresh() }) { Text("重新加载") }
-                        TextButton(onClick = { finish() }) { Text("返回") }
+                    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
+                        Column(
+                            Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (state.loading) CircularProgressIndicator()
+                            else TextButton(onClick = { viewModel.refresh() }) { Text("重新加载") }
+                            TextButton(onClick = { finish() }) { Text("返回") }
+                        }
                     }
                 } else {
-                    AppDetailScreen(snapshot, state.loading, { finish() },
-                        viewModel::inspector, viewModel::feature, viewModel::rule, viewModel::remove)
+                    AppDetailScreen(
+                        snapshot = snapshot,
+                        loading = state.loading,
+                        snackbarHostState = snackbarHostState,
+                        onBack = { finish() },
+                        onOpenHostApp = {
+                            val launch = packageManager.getLaunchIntentForPackage(snapshot.packageName)
+                            if (launch != null) {
+                                runCatching { startActivity(launch) }
+                                    .onFailure { showMessage("无法启动该应用") }
+                            } else {
+                                showMessage("该应用未提供桌面启动入口")
+                            }
+                        },
+                        onOpenAppSystemSettings = {
+                            val sysIntent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", snapshot.packageName, null)
+                            )
+                            runCatching { startActivity(sysIntent) }
+                                .onFailure { showMessage("无法打开系统应用信息页") }
+                        },
+                        onOpenPluginDetail = { pluginId ->
+                            startActivity(
+                                Intent(this@AppDetailActivity, MainActivity::class.java)
+                                    .putExtra("open_plugin_id", pluginId)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            )
+                        },
+                        onInspector = viewModel::inspector,
+                        onFeature = viewModel::feature,
+                        onRule = viewModel::rule,
+                        onUpdateRule = viewModel::updateRule,
+                        onDelete = viewModel::remove
+                    )
                 }
             }
         }

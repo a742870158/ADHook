@@ -36,7 +36,9 @@ data class ConsoleSnapshot(
     val appVersion: String = "",
     val warning: String? = null,
     val migrationWarnings: List<String> = emptyList(),
-    val pluginCount: Int = 0
+    val pluginCount: Int = 0,
+    val remotePublication: com.adhook.config.RemotePublicationState? = null,
+    val serviceAvailable: Boolean = false
 )
 
 data class AppDetailSnapshot(
@@ -49,7 +51,8 @@ data class AppDetailSnapshot(
     val remotePublication: com.adhook.config.RemotePublicationState? = null,
     val excludeFromRecents: Boolean = false,
     /** Installed plugin targeting this package (enabled or not); null for generic-only hosts. */
-    val plugin: PluginInstallUi? = null
+    val plugin: PluginInstallUi? = null,
+    val serviceAvailable: Boolean = false
 )
 
 /**
@@ -97,10 +100,15 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
         val subscriptionList = listOf(subscriptions.getLocalSubscription()) + subscriptions.getSubscriptions()
         val apps = appList.load()
         val global = manager.globalConfigSnapshot
+        val pubState = manager.remotePublicationState
+        val serviceUp = com.adhook.plugin.PluginArtifactPublisher.getState().serviceAvailable
+            || pubState?.isConfirmed == true
         ConsoleSnapshot(apps.apps, global, subscriptionList,
             runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "" }.getOrDefault(""),
             subscriptions.consumeLoadWarning(), subscriptions.getReconcileWarnings(),
-            pluginCount = apps.pluginCount)
+            pluginCount = apps.pluginCount,
+            remotePublication = pubState,
+            serviceAvailable = serviceUp)
     }
 
     override suspend fun setSdkEnabled(sdk: String, enabled: Boolean): Boolean = mutate {
@@ -120,9 +128,22 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
             it.coveredPackages().contains(pkg)
         }?.let { target -> target.primary.ifBlank { target.packageName } }
         com.adhook.core.FeatureGuard.registerCatalog(pkg, pluginPrimary, features)
+        val pubState = manager.remotePublicationState
+        val serviceUp = com.adhook.plugin.PluginArtifactPublisher.getState().serviceAvailable
+            || pubState?.isConfirmed == true
         AppDetailSnapshot(pkg, name, config, features, manager.getRuntimeStats(pkg),
-            manager.remotePublicationState, manager.isExcludeFromRecents, plugin)
+            pubState, manager.isExcludeFromRecents, plugin, serviceUp)
     }
+
+    fun observeRemotePublication(): kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.callbackFlow {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { trySend(Unit) }
+        }
+        val publicationUri = com.adhook.config.ConfigProvider.CONTENT_URI.buildUpon()
+            .appendPath("remote-publication").build()
+        appContext.contentResolver.registerContentObserver(publicationUri, false, observer)
+        awaitClose { appContext.contentResolver.unregisterContentObserver(observer) }
+    }.conflate()
 
     fun observeRuntimeStats(pkg: String): kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.callbackFlow {
         val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
@@ -146,6 +167,18 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
 
     suspend fun removeRule(pkg: String, id: String): Boolean = mutate {
         subscriptions.removeRule(pkg, id)
+    }
+
+    suspend fun updatePickerRule(
+        pkg: String,
+        id: String,
+        name: String,
+        targetValue: String,
+        parentDepth: Int,
+        activityFilter: String,
+        maxTextLength: Int
+    ): Boolean = mutate {
+        subscriptions.updatePickerRule(pkg, id, name, targetValue, parentDepth, activityFilter, maxTextLength)
     }
 
     suspend fun setSubscriptionEnabled(id: Long, enabled: Boolean): Boolean = mutate { subscriptions.setSubscriptionEnabled(id, enabled) }

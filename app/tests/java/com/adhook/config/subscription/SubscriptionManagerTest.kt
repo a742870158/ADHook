@@ -494,6 +494,31 @@ class SubscriptionManagerTest {
         assertTrue(manager.setLocalRulesEnabled(!previous))
     }
 
+    @Test fun pickerRuleUpdateEditsLocalRuleAndRejectsRemoteOrDangerousClassEdits() {
+        assertTrue(manager.addSubscription(subscription(item("remote-r", "remote_id"))))
+        val remoteRule = rules().single()
+        assertFalse(manager.updatePickerRule(pkg, remoteRule.id, "renamed", "changed", 0, "", 0))
+        assertEquals("remote_id", rules().single().targetValue)
+
+        val localTextRule = CustomRule("广告", CustomRule.TYPE_TEXT, "领福利", CustomRule.ACTION_COLLAPSE)
+        val localClassRule = CustomRule("横幅", CustomRule.TYPE_CLASS_NAME, "com.vendor.AdBannerView", CustomRule.ACTION_COLLAPSE)
+        cm.getAppConfig(pkg)!!.addCustomRule(localTextRule)
+        cm.getAppConfig(pkg)!!.addCustomRule(localClassRule)
+        assertTrue(cm.saveSynchronously())
+
+        assertTrue(manager.updatePickerRule(pkg, localTextRule.id, "折叠福利卡片", "领百元福利",
+            CustomRule.PARENT_DEPTH_AUTO_ITEM, "MainActivity", 12))
+        val updatedText = rules().first { it.id == localTextRule.id }
+        assertEquals("折叠福利卡片", updatedText.name)
+        assertEquals("领百元福利", updatedText.targetValue)
+        assertEquals(CustomRule.PARENT_DEPTH_AUTO_ITEM, updatedText.parentDepth)
+        assertEquals("MainActivity", updatedText.activityFilter)
+        assertEquals(12, updatedText.maxTextLength)
+
+        assertFalse(manager.updatePickerRule(pkg, localClassRule.id, "危险容器", "android.widget.FrameLayout", 0, "", 0))
+        assertEquals("com.vendor.AdBannerView", rules().first { it.id == localClassRule.id }.targetValue)
+    }
+
     private val sourceFileNames = listOf("subscriptions.json", "subscription_overrides.json", "subscription_meta.json")
     private fun diskSnapshot(): Map<String, String?> = (sourceFileNames + "adhook_config.json").associateWith { name ->
         File(context.filesDir, name).let { if (it.isFile) it.readText() else null }

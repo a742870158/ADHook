@@ -1,6 +1,5 @@
 package com.adhook.ui.screens
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,11 +13,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.adhook.plugin.PluginArtifactPublisher
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
 import kotlinx.coroutines.delay
@@ -27,8 +26,7 @@ private const val TAB_INSTALLED = 0
 private const val TAB_MARKET = 1
 
 /**
- * 插件页：已安装 / 市场。持有 PluginViewModel 的状态收集与页内导航；
- * 顶部 logo 行的导入与设置入口由外壳提供，页内不再重复放置。
+ * 插件页：已安装 / 市场。顶部标题、返回键与卸载图标由外壳官方 TopAppBar 统一承载。
  */
 @Composable
 fun PluginsPage(
@@ -36,40 +34,70 @@ fun PluginsPage(
     viewModel: PluginViewModel,
     state: PluginUiState,
     showSettings: Boolean,
-    onDetailVisibilityChanged: (Boolean) -> Unit,
+    selectedPluginId: String?,
+    onSelectPlugin: (String?) -> Unit,
+    selectedMarketPluginId: String?,
+    onSelectMarketPlugin: (String?) -> Unit,
+    requestUninstallPluginId: String?,
+    onClearUninstallRequest: () -> Unit,
     onCloseSettings: () -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    installedPackages: Set<String>,
+    onOpenAppDetail: (String) -> Unit,
+    onShowMessage: (String, String?, (() -> Unit)?) -> Unit
 ) {
-    val context = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(TAB_INSTALLED) }
-    var selectedPluginId by remember { mutableStateOf<String?>(null) }
+    var uninstallTarget by remember { mutableStateOf<PluginInstallUi?>(null) }
 
     LaunchedEffect(selectedPluginId) {
-        onDetailVisibilityChanged(selectedPluginId != null)
         selectedPluginId?.let { viewModel.openDetail(it) }
     }
-    DisposableEffect(Unit) {
-        onDispose { onDetailVisibilityChanged(false) }
+    LaunchedEffect(selectedMarketPluginId, state.market.entries) {
+        val marketId = selectedMarketPluginId ?: return@LaunchedEffect
+        val entry = state.market.entries.firstOrNull { it.id == marketId }
+        if (entry != null) {
+            viewModel.openMarketDetail(entry)
+        } else if (!state.loading && !state.refreshing) {
+            onSelectMarketPlugin(null)
+            viewModel.closeMarketDetail()
+        }
     }
     LaunchedEffect(state.installed, selectedPluginId) {
         val selected = selectedPluginId ?: return@LaunchedEffect
         if (!state.loading && state.installed.none { it.id == selected }) {
-            selectedPluginId = null
+            onSelectPlugin(null)
             viewModel.closeDetail()
         }
+    }
+    LaunchedEffect(requestUninstallPluginId, state.installed) {
+        val targetId = requestUninstallPluginId ?: return@LaunchedEffect
+        onClearUninstallRequest()
+        state.installed.firstOrNull { it.id == targetId }?.let { uninstallTarget = it }
     }
 
     LaunchedEffect(state.error) {
         state.error?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            onShowMessage(it, null, null)
             viewModel.dismissError()
         }
     }
-    LaunchedEffect(state.message) {
-        state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
-            viewModel.dismissMessage()
+    LaunchedEffect(state.message, state.installed, installedPackages) {
+        val msg = state.message ?: return@LaunchedEffect
+        if (msg.startsWith("插件安装成功")) {
+            val newestTargetPkg = state.installed
+                .maxByOrNull { it.installedAt }
+                ?.targets
+                ?.flatMap { it.coveredPackages() }
+                ?.firstOrNull { it in installedPackages }
+            if (newestTargetPkg != null) {
+                onShowMessage(msg, "去开启") { onOpenAppDetail(newestTargetPkg) }
+            } else {
+                onShowMessage(msg, null, null)
+            }
+        } else {
+            onShowMessage(msg, null, null)
         }
+        viewModel.dismissMessage()
     }
 
     // The publisher usually confirms a moment after the first page load (service bind is async).
@@ -82,14 +110,48 @@ fun PluginsPage(
         }
     }
 
-    BackHandler(enabled = showSettings || selectedPluginId != null) {
+    BackHandler(enabled = showSettings || selectedPluginId != null || selectedMarketPluginId != null) {
         when {
             showSettings -> onCloseSettings()
             selectedPluginId != null -> {
-                selectedPluginId = null
+                onSelectPlugin(null)
                 viewModel.closeDetail()
             }
+            selectedMarketPluginId != null -> {
+                onSelectMarketPlugin(null)
+                viewModel.closeMarketDetail()
+            }
         }
+    }
+
+    uninstallTarget?.let { plugin ->
+        AlertDialog(
+            onDismissRequest = { uninstallTarget = null },
+            title = { Text("卸载插件") },
+            text = {
+                Text(
+                    "确定卸载「${plugin.name}」吗？已保存的用户规则与订阅不会被删除；" +
+                        "已运行的目标应用需强退重开才会停止加载该插件。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.busy,
+                    onClick = {
+                        val id = plugin.id
+                        uninstallTarget = null
+                        if (selectedPluginId == id) {
+                            onSelectPlugin(null)
+                            viewModel.closeDetail()
+                        }
+                        viewModel.uninstall(id)
+                    }
+                ) { Text("卸载", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { uninstallTarget = null }) { Text("取消") }
+            }
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -101,7 +163,6 @@ fun PluginsPage(
                     busy = state.busy,
                     refreshing = state.refreshing,
                     sources = state.sources,
-                    onBack = onCloseSettings,
                     onSetDeveloperMode = viewModel::setDeveloperMode,
                     onAddSource = viewModel::addSource,
                     onRemoveSource = viewModel::removeSource,
@@ -112,17 +173,40 @@ fun PluginsPage(
                     modifier = Modifier.weight(1f),
                     detail = state.detail?.takeIf { it.plugin.id == selectedPluginId },
                     sources = state.sources,
+                    installedPackages = installedPackages,
                     loading = state.detailLoading,
                     error = state.detailError,
+                    busy = state.busy,
+                    onOpenAppDetail = onOpenAppDetail,
+                    onRequestUninstall = { plugin -> uninstallTarget = plugin },
                     onBack = {
-                        selectedPluginId = null
+                        onSelectPlugin(null)
                         viewModel.closeDetail()
                     }
                 )
+                selectedMarketPluginId != null -> {
+                    val marketEntry = state.market.entries.firstOrNull { it.id == selectedMarketPluginId }
+                        ?: state.marketDetail?.entry?.takeIf { it.id == selectedMarketPluginId }
+                    MarketPluginDetailPage(
+                        modifier = Modifier.weight(1f),
+                        entry = marketEntry,
+                        detail = state.marketDetail?.takeIf { it.entry.id == selectedMarketPluginId },
+                        installedPackages = installedPackages,
+                        loading = state.marketDetailLoading,
+                        busy = state.busy,
+                        onInstall = viewModel::installFromMarket,
+                        onRetryLoadPackage = { entry -> viewModel.openMarketDetail(entry, forceReload = true) },
+                        onOpenAppDetail = onOpenAppDetail,
+                        onBack = {
+                            onSelectMarketPlugin(null)
+                            viewModel.closeMarketDetail()
+                        }
+                    )
+                }
                 else -> {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     AdSegmentedTabs(
-                        items = listOf("已安装", "市场"),
+                        items = listOf("已安装 (${state.installed.size})", "市场"),
                         selectedIndex = tab,
                         onSelected = { tab = it },
                         modifier = Modifier.padding(horizontal = 16.dp)
@@ -132,13 +216,14 @@ fun PluginsPage(
                         TAB_INSTALLED -> InstalledPluginsTab(
                             modifier = Modifier.weight(1f),
                             installed = state.installed,
+                            publicationState = state.publicationState,
                             storeWarnings = state.storeWarnings,
                             canRestoreBackup = state.canRestoreBackup,
                             busy = state.busy || state.refreshing,
                             initialLoading = state.loading,
                             onImport = onImport,
-                            onOpenDetail = { selectedPluginId = it },
-                            onUninstall = viewModel::uninstall,
+                            onOpenDetail = { onSelectPlugin(it) },
+                            onRequestUninstall = { uninstallTarget = it },
                             onOpenMarket = { tab = TAB_MARKET },
                             onRestoreBackup = viewModel::restoreStoreBackup,
                             onResetStores = viewModel::resetUnhealthyStores
@@ -152,6 +237,10 @@ fun PluginsPage(
                             busy = state.busy,
                             onRefreshMarket = { viewModel.refreshMarket(force = true) },
                             onAddSource = viewModel::addSource,
+                            onOpenDetail = { entry ->
+                                viewModel.openMarketDetail(entry)
+                                onSelectMarketPlugin(entry.id)
+                            },
                             onInstall = viewModel::installFromMarket
                         )
                     }
@@ -188,18 +277,18 @@ internal fun pluginSourceLabel(plugin: PluginInstallUi, sources: List<MarketSour
 private fun InstalledPluginsTab(
     modifier: Modifier,
     installed: List<PluginInstallUi>,
+    publicationState: PluginArtifactPublisher.State?,
     storeWarnings: List<String>,
     canRestoreBackup: Boolean,
     busy: Boolean,
     initialLoading: Boolean,
     onImport: () -> Unit,
     onOpenDetail: (String) -> Unit,
-    onUninstall: (String) -> Unit,
+    onRequestUninstall: (PluginInstallUi) -> Unit,
     onOpenMarket: () -> Unit,
     onRestoreBackup: () -> Unit,
     onResetStores: () -> Unit
 ) {
-    var uninstallTarget by remember { mutableStateOf<PluginInstallUi?>(null) }
     var confirmResetStores by remember { mutableStateOf(false) }
     if (confirmResetStores) {
         AlertDialog(
@@ -225,36 +314,33 @@ private fun InstalledPluginsTab(
             }
         )
     }
-    uninstallTarget?.let { plugin ->
-        AlertDialog(
-            onDismissRequest = { uninstallTarget = null },
-            title = { Text("卸载插件") },
-            text = {
-                Text(
-                    "确定卸载「${plugin.name}」吗？已保存的用户规则与订阅不会被删除；" +
-                        "已运行的目标应用需强退重开才会停止加载该插件。"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy,
-                    onClick = {
-                        uninstallTarget = null
-                        onUninstall(plugin.id)
-                    }
-                ) { Text("卸载", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { uninstallTarget = null }) { Text("取消") }
-            }
+
+    val showPluginStatusWarning = !initialLoading && installed.isNotEmpty()
+        && publicationState != null
+        && hasModuleStatusWarning(
+            serviceAvailable = publicationState.serviceAvailable,
+            configPublication = null,
+            pluginPublication = publicationState,
+            installedPluginCount = installed.size
         )
-    }
 
     // 已安装列表是本地数据，不提供下拉刷新；安装/卸载与回到前台时会自动重读。
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (showPluginStatusWarning) {
+            item {
+                AdModuleStatusCard(
+                    serviceAvailable = publicationState!!.serviceAvailable,
+                    configPublication = null,
+                    pluginPublication = publicationState,
+                    installedPluginCount = installed.size,
+                    compactOnlyOnWarning = true
+                )
+            }
+        }
         if (storeWarnings.isNotEmpty()) {
             item {
                 AdCard {
@@ -317,38 +403,48 @@ private fun InstalledPluginsTab(
                 InstalledPluginCard(
                     plugin = plugin,
                     onClick = { onOpenDetail(plugin.id) },
-                    onUninstall = { uninstallTarget = plugin }
+                    onUninstall = { onRequestUninstall(plugin) }
                 )
             }
         }
-        item { Spacer(Modifier.height(32.dp)) }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InstalledPluginCard(
     plugin: PluginInstallUi,
     onClick: () -> Unit,
     onUninstall: () -> Unit
 ) {
-    SwipeToRevealContainer(onDelete = onUninstall) {
+    SwipeToRevealContainer(actionLabel = "卸载", onDelete = onUninstall) {
         AdCard(onClick = onClick) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
                             plugin.name,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp
                             ),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(6.dp))
-                        AdBadge(text = "v${plugin.version}",
+                        AdBadge(
+                            text = "v${plugin.version}",
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            textColor = MaterialTheme.colorScheme.primary)
+                            textColor = MaterialTheme.colorScheme.primary
+                        )
+                        if (!plugin.filesPresent) {
+                            AdBadge(
+                                text = "需重装",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                textColor = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
