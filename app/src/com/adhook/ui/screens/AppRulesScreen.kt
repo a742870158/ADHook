@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -88,9 +89,8 @@ fun AppRulesPage(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = AdSpacing.PageHorizontal),
+            contentPadding = AdSpacing.PageContentPadding
         ) {
             if (showStatusWarning) {
                 item {
@@ -98,7 +98,8 @@ fun AppRulesPage(
                         serviceAvailable = serviceAvailable,
                         configPublication = remotePublication,
                         installedPluginCount = pluginCount,
-                        compactOnlyOnWarning = true
+                        compactOnlyOnWarning = true,
+                        modifier = Modifier.padding(bottom = AdSpacing.SectionTop)
                     )
                 }
             }
@@ -106,9 +107,9 @@ fun AppRulesPage(
             item {
                 AdSectionHeader(
                     title = "本机应用",
+                    isFirst = true,
                     trailingText = "插件 $pluginCount · 共 ${allApps.size} 个应用"
                 )
-                Spacer(modifier = Modifier.height(8.dp))
 
                 // Material 3 官方 OutlinedTextField 搜索框
                 OutlinedTextField(
@@ -148,9 +149,9 @@ fun AppRulesPage(
                     keyboardActions = KeyboardActions(onSearch = { onClearFocus() })
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(2.dp))
 
-                // Material 3 官方 FilterChip 快捷分类过滤栏
+                // Material 3 官方 FilterChip 快捷分类过滤栏（芯片内置上下各 8.dp 触控热区）
                 val filterOptions = listOf(
                     FILTER_ALL to "全部 (${allApps.size})",
                     FILTER_PLUGIN to "插件适配 ($pluginAppsCount)",
@@ -179,6 +180,8 @@ fun AppRulesPage(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(2.dp))
             }
 
             when {
@@ -249,10 +252,11 @@ fun AppRulesPage(
                     }
                 }
                 else -> {
-                    items(appList, key = { it.pkg }) { appItem ->
+                    itemsIndexed(appList, key = { _, it -> it.pkg }) { index, appItem ->
                         AppListItemCard(
                             item = appItem,
                             repository = repository,
+                            modifier = if (index == 0) Modifier else Modifier.padding(top = AdSpacing.CardGap),
                             onClick = {
                                 onOpenAppDetail(appItem.pkg, appItem.appName)
                             }
@@ -272,12 +276,13 @@ fun AppRulesPage(
 fun AppListItemCard(
     item: AppHookItemState,
     repository: ConsoleRepository,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var iconBitmap by remember(item.pkg) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(item.pkg) { iconBitmap = repository.loadIcon(item.pkg) }
 
-    AdCard(onClick = onClick) {
+    AdCard(modifier = modifier, onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

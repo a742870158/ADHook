@@ -3,7 +3,7 @@ package com.adhook.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.adhook.config.model.CustomRule
 import com.adhook.config.subscription.SubscriptionManager
 import com.adhook.ui.components.*
@@ -162,9 +163,8 @@ fun AppDetailScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = AdSpacing.PageHorizontal),
+            contentPadding = AdSpacing.PageContentPadding
         ) {
             if (showStatusWarning) {
                 item {
@@ -172,7 +172,8 @@ fun AppDetailScreen(
                         serviceAvailable = snapshot.serviceAvailable,
                         configPublication = snapshot.remotePublication,
                         installedPluginCount = if (snapshot.plugin != null) 1 else 0,
-                        compactOnlyOnWarning = true
+                        compactOnlyOnWarning = true,
+                        modifier = Modifier.padding(bottom = AdSpacing.CardGap)
                     )
                 }
             }
@@ -208,12 +209,13 @@ fun AppDetailScreen(
                             snapshot.plugin?.let { plugin ->
                                 AssistChip(
                                     onClick = { onOpenPluginDetail(plugin.id) },
-                                    label = { Text("插件说明") },
+                                    modifier = Modifier.height(28.dp),
+                                    label = { Text("插件说明", fontSize = 12.sp) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Default.Extension,
                                             contentDescription = null,
-                                            modifier = Modifier.size(AssistChipDefaults.IconSize)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 )
@@ -269,12 +271,13 @@ fun AppDetailScreen(
                             {
                                 AssistChip(
                                     onClick = { onOpenPluginDetail(plugin.id) },
-                                    label = { Text("插件说明") },
+                                    modifier = Modifier.height(28.dp),
+                                    label = { Text("插件说明", fontSize = 12.sp) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Default.Extension,
                                             contentDescription = null,
-                                            modifier = Modifier.size(AssistChipDefaults.IconSize)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 )
@@ -299,7 +302,7 @@ fun AppDetailScreen(
 
             snapshot.stats?.hitCounts?.get("sdk-block")?.let { sharedHits ->
                 item {
-                    AdCard {
+                    AdCard(modifier = Modifier.padding(top = AdSpacing.CardGap)) {
                         Text("通用广告 SDK · 已拦截 $sharedHits", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "独立通用层的命中记录；作用域内默认执行，不计入某个专有开关。",
@@ -360,15 +363,17 @@ private fun LazyListScope.ruleGroup(
             }
         }
     } else {
-        items(rules, key = { "$title:${it.id}" }) { rule ->
+        itemsIndexed(rules, key = { _, rule -> "$title:${rule.id}" }) { index, rule ->
             val ruleHits = hitCounts?.get(rule.id) ?: 0
-            SwipeToRevealRuleItem(
-                rule = rule,
-                onCheckedChange = { onRule(rule.id, it) },
-                onDelete = { onRequestDelete(rule) },
-                hitCount = ruleHits,
-                onClick = { onSelectRule(rule) }
-            )
+            Box(modifier = if (index == 0) Modifier else Modifier.padding(top = AdSpacing.CardGap)) {
+                SwipeToRevealRuleItem(
+                    rule = rule,
+                    onCheckedChange = { onRule(rule.id, it) },
+                    onDelete = { onRequestDelete(rule) },
+                    hitCount = ruleHits,
+                    onClick = { onSelectRule(rule) }
+                )
+            }
         }
     }
 }

@@ -83,9 +83,8 @@ private fun ColumnScope.PluginDetailContent(
     val uriHandler = LocalUriHandler.current
     val sourceLabel = pluginSourceLabel(plugin, sources)
     LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = AdSpacing.PageHorizontal),
+        contentPadding = AdSpacing.PageContentPadding
     ) {
         item {
             AdCard {
@@ -214,7 +213,9 @@ private fun ColumnScope.PluginDetailContent(
         } else {
             items(plugin.features.size, key = { "detail-feature-${plugin.features[it].id}" }) { index ->
                 val feature = plugin.features[index]
-                AdCard {
+                AdCard(
+                    modifier = if (index == 0) Modifier else Modifier.padding(top = AdSpacing.CardGap)
+                ) {
                     Text(feature.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                     if (feature.description.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
@@ -288,9 +289,8 @@ fun MarketPluginDetailPage(
     val publishedAt = entry.release?.publishedAt ?: 0L
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = AdSpacing.PageHorizontal),
+        contentPadding = AdSpacing.PageContentPadding
     ) {
         item {
             AdCard {
@@ -552,7 +552,9 @@ fun MarketPluginDetailPage(
             else -> {
                 items(detail.features.size, key = { "market-feature-${detail.features[it].id}" }) { index ->
                     val feature = detail.features[index]
-                    AdCard {
+                    AdCard(
+                        modifier = if (index == 0) Modifier else Modifier.padding(top = AdSpacing.CardGap)
+                    ) {
                         Text(feature.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                         if (feature.description.isNotBlank()) {
                             Spacer(Modifier.height(4.dp))

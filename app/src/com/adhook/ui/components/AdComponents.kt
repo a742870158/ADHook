@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -73,20 +74,43 @@ fun AdCard(
     }
 }
 
+/**
+ * 全局页面与分组间距规范：
+ * - [PageTop] (12.dp) > [HeaderBottom] (6.dp)，确保首组标题距顶大于距自身卡片；
+ * - [SectionTop] (20.dp) >> [HeaderBottom] (6.dp)，确保后续分组标题清晰归属于下方卡片；
+ * - [CardGap] (10.dp) 用于同一分组内多张并列卡片之间的间距。
+ */
+object AdSpacing {
+    val PageHorizontal = 16.dp
+    val PageTop = 12.dp
+    val PageBottom = 32.dp
+    val SectionTop = 20.dp
+    val HeaderBottom = 6.dp
+    val CardGap = 10.dp
+
+    val PageContentPadding = PaddingValues(top = PageTop, bottom = PageBottom)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
+    isFirst: Boolean = false,
     trailingText: String? = null,
     trailingContent: @Composable (RowScope.() -> Unit)? = null
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp)
-            .then(modifier),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(
+                start = 4.dp,
+                end = 4.dp,
+                top = if (isFirst) 0.dp else AdSpacing.SectionTop,
+                bottom = AdSpacing.HeaderBottom
+            )
+            .heightIn(min = 28.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
@@ -94,21 +118,51 @@ fun AdSectionHeader(
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp
             ),
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         if (trailingContent != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                content = trailingContent
-            )
+            Spacer(modifier = Modifier.width(8.dp))
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    content = trailingContent
+                )
+            }
         } else if (trailingText != null) {
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = trailingText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/**
+ * 分组标题右侧紧凑图标按钮：基于官方 [IconButton]，关闭 48.dp 最小占位扩张以避免撑高标题下方间距。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdHeaderIconButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.size(28.dp),
+            content = content
+        )
     }
 }
 

@@ -95,13 +95,11 @@ fun SettingsPage(
         modifier = Modifier
             .fillMaxSize()
             .padding(paddingValues)
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = AdSpacing.PageHorizontal),
+        contentPadding = AdSpacing.PageContentPadding
     ) {
         item {
-            AdSectionHeader(title = "运行环境")
-            Spacer(modifier = Modifier.height(8.dp))
+            AdSectionHeader(title = "运行环境", isFirst = true)
             AdModuleStatusCard(
                 serviceAvailable = serviceAvailable,
                 configPublication = remotePublication,
@@ -112,7 +110,6 @@ fun SettingsPage(
 
         item {
             AdSectionHeader(title = "应用与后台设置", trailingText = "Toast · 近期任务")
-            Spacer(modifier = Modifier.height(8.dp))
             AdCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 AdSwitchRow(
                     title = "规则触发 Toast 提示",
@@ -139,7 +136,6 @@ fun SettingsPage(
 
         item {
             AdSectionHeader(title = "配置备份与恢复")
-            Spacer(modifier = Modifier.height(8.dp))
             AdCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 SettingsActionItem(
                     title = "备份全部配置",
@@ -181,7 +177,6 @@ fun SettingsPage(
 
         item {
             AdSectionHeader(title = "关于 ADHook")
-            Spacer(modifier = Modifier.height(8.dp))
             AdCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 SettingsActionItem(
                     title = "检测更新",
@@ -218,7 +213,6 @@ fun SettingsPage(
 
         item {
             AdSectionHeader(title = "使用说明")
-            Spacer(modifier = Modifier.height(8.dp))
             AdCard {
                 Text(
                     text = "1. 在 LSPosed 中启用 ADHook 模块，只勾选需要注入的应用作用域；敏感应用建议不勾选。\n" +

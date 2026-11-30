@@ -2,7 +2,7 @@ package com.adhook.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -70,14 +70,11 @@ fun PluginSettingsScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = AdSpacing.PageHorizontal),
+        contentPadding = AdSpacing.PageContentPadding
     ) {
         item {
-            AdSectionHeader(title = "开发者选项")
-        }
-        item {
+            AdSectionHeader(title = "开发者选项", isFirst = true)
             AdCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 AdSwitchRow(
                     title = "开发者模式",
@@ -108,8 +105,13 @@ fun PluginSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = { showAddSource = true }, enabled = !busy) {
-                        Icon(Icons.Default.Add, "添加镜像源", tint = MaterialTheme.colorScheme.primary)
+                    AdHeaderIconButton(onClick = { showAddSource = true }, enabled = !busy) {
+                        Icon(
+                            Icons.Default.Add,
+                            "添加镜像源",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             )
@@ -131,11 +133,12 @@ fun PluginSettingsScreen(
                 }
             }
         } else {
-            items(sources, key = { "source-${it.id}" }) { source ->
+            itemsIndexed(sources, key = { _, source -> "source-${source.id}" }) { index, source ->
                 MarketSourceCard(
                     source = source,
                     busy = busy,
                     refreshing = refreshing,
+                    modifier = if (index == 0) Modifier else Modifier.padding(top = AdSpacing.CardGap),
                     onToggle = { onSetSourceEnabled(source.id, it) },
                     onRefresh = { onRefreshSource(source.id) },
                     onDelete = { sourceToDelete = source }
@@ -152,9 +155,10 @@ private fun MarketSourceCard(
     refreshing: Boolean,
     onToggle: (Boolean) -> Unit,
     onRefresh: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    AdCard {
+    AdCard(modifier = modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             AdIconBox(icon = Icons.Default.Storefront)
             Spacer(Modifier.width(12.dp))

@@ -2,7 +2,7 @@ package com.adhook.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -147,13 +147,12 @@ fun RulesPage(
         modifier = Modifier
             .fillMaxSize()
             .padding(paddingValues)
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = AdSpacing.PageHorizontal),
+        contentPadding = AdSpacing.PageContentPadding
     ) {
         if (migrationWarnings.isNotEmpty()) {
             item {
-                AdCard {
+                AdCard(modifier = Modifier.padding(bottom = AdSpacing.SectionTop)) {
                     Text("历史规则需要确认", style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.error)
                     Spacer(modifier = Modifier.height(4.dp))
@@ -172,9 +171,9 @@ fun RulesPage(
             val localRuleCount = localSub?.totalRulesCount ?: 0
             AdSectionHeader(
                 title = "本地拾取规则",
+                isFirst = true,
                 trailingText = if (localRuleCount > 0) "$localAppCount 个应用 · $localRuleCount 条" else "本机录入"
             )
-            Spacer(modifier = Modifier.height(8.dp))
             AdCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -231,14 +230,15 @@ fun RulesPage(
             AdSectionHeader(
                 title = "ADHook 远程订阅",
                 trailingContent = {
-                    IconButton(onClick = { showAddRemoteDialog = true }) {
+                    AdHeaderIconButton(onClick = { showAddRemoteDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "添加远程规则",
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(
+                    AdHeaderIconButton(
                         enabled = !isRemoteUpdating && remoteSubs.isNotEmpty(),
                         onClick = {
                             if (!isRemoteUpdating) {
@@ -271,13 +271,14 @@ fun RulesPage(
                         }
                     ) {
                         if (isRemoteUpdating) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "刷新远程规则",
                                 tint = if (remoteSubs.isNotEmpty()) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -320,34 +321,39 @@ fun RulesPage(
                 }
             }
         } else {
-            items(remoteSubs, key = { sub -> "${sub.isLocal}:${sub.id}:${sub.updateUrl}" }) { sub ->
-                SwipeToRevealContainer(
-                    onDelete = { subToDelete = sub }
+            itemsIndexed(
+                items = remoteSubs,
+                key = { _, sub -> "${sub.isLocal}:${sub.id}:${sub.updateUrl}" }
+            ) { index, sub ->
+                Box(
+                    modifier = if (index == 0) Modifier else Modifier.padding(top = AdSpacing.CardGap)
                 ) {
-                    SubscriptionItemCard(
-                        sub = sub,
-                        onToggleEnabled = { enabled ->
-                            coroutineScope.launch {
-                                if (!repository.setSubscriptionEnabled(sub.id, enabled)) {
-                                    onShowMessage("订阅开关保存失败，请重试")
+                    SwipeToRevealContainer(
+                        onDelete = { subToDelete = sub }
+                    ) {
+                        SubscriptionItemCard(
+                            sub = sub,
+                            onToggleEnabled = { enabled ->
+                                coroutineScope.launch {
+                                    if (!repository.setSubscriptionEnabled(sub.id, enabled)) {
+                                        onShowMessage("订阅开关保存失败，请重试")
+                                    }
+                                    onRefreshNeeded()
                                 }
-                                onRefreshNeeded()
-                            }
-                        },
-                        onDeleteClick = { subToDelete = sub }
-                    )
+                            },
+                            onDeleteClick = { subToDelete = sub }
+                        )
+                    }
                 }
             }
         }
 
         // 内置通用联盟规则（原「全局」Tab 合并至此）
         item {
-            Spacer(modifier = Modifier.height(4.dp))
             AdSectionHeader(
                 title = "内置通用联盟断源",
                 trailingText = "作用域内自动生效"
             )
-            Spacer(modifier = Modifier.height(8.dp))
             GlobalPolicyCard()
         }
     }

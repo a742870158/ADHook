@@ -209,9 +209,9 @@ fun PluginsPage(
                         items = listOf("已安装 (${state.installed.size})", "市场"),
                         selectedIndex = tab,
                         onSelected = { tab = it },
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = AdSpacing.PageHorizontal)
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     when (tab) {
                         TAB_INSTALLED -> InstalledPluginsTab(
                             modifier = Modifier.weight(1f),
@@ -326,9 +326,9 @@ private fun InstalledPluginsTab(
 
     // 已安装列表是本地数据，不提供下拉刷新；安装/卸载与回到前台时会自动重读。
     LazyColumn(
-        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = AdSpacing.PageHorizontal),
+        contentPadding = PaddingValues(bottom = AdSpacing.PageBottom),
+        verticalArrangement = Arrangement.spacedBy(AdSpacing.CardGap)
     ) {
         if (showPluginStatusWarning) {
             item {

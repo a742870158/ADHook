@@ -55,9 +55,9 @@ fun PluginMarketTab(
         modifier = modifier
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().padding(horizontal = AdSpacing.PageHorizontal),
+            contentPadding = PaddingValues(bottom = AdSpacing.PageBottom),
+            verticalArrangement = Arrangement.spacedBy(AdSpacing.CardGap)
         ) {
             if (market.errors.isNotEmpty()) {
                 item {
