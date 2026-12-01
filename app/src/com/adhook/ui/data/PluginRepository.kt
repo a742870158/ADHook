@@ -36,6 +36,10 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -304,6 +308,13 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
     suspend fun publicationState(): PluginArtifactPublisher.State = withContext(io) {
         PluginArtifactPublisher.getState()
     }
+
+    fun observePublicationState(): Flow<PluginArtifactPublisher.State> = callbackFlow {
+        val listener = Runnable { trySend(PluginArtifactPublisher.getState()) }
+        PluginArtifactPublisher.addStateListener(listener)
+        trySend(PluginArtifactPublisher.getState())
+        awaitClose { PluginArtifactPublisher.removeStateListener(listener) }
+    }.conflate()
 
     // ----- market sources ----------------------------------------------------
 
@@ -685,6 +696,23 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
         pluginStore.list().firstOrNull { plugin ->
             plugin.targets.any { it.coveredPackages().contains(pkg) }
         }?.features?.map { it.toFeatureMeta() } ?: emptyList()
+    }
+
+    /** Returns the first installed package covered by [targets], checked directly via PackageManager. */
+    suspend fun firstInstalledTargetPackage(targets: List<PluginTarget>): String? = withContext(io) {
+        val pm = appContext.packageManager
+        targets.asSequence()
+            .flatMap { it.coveredPackages().asSequence() }
+            .firstOrNull { pkg ->
+                try {
+                    pm.getApplicationInfo(pkg, 0)
+                    true
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    false
+                } catch (_: RuntimeException) {
+                    false
+                }
+            }
     }
 
     // ----- developer mode ----------------------------------------------------

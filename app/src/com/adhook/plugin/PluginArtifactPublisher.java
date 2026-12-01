@@ -50,6 +50,8 @@ public final class PluginArtifactPublisher {
         return thread;
     });
     private static final Object LOCK = new Object();
+    private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> STATE_LISTENERS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Only touched on the IO thread. */
     private static final Map<XposedService, RemoteService> BINDINGS = new IdentityHashMap<>();
     private static final Map<RemoteService, ServiceState> SERVICES = new IdentityHashMap<>();
@@ -128,6 +130,14 @@ public final class PluginArtifactPublisher {
         return state;
     }
 
+    public static void addStateListener(Runnable listener) {
+        if (listener != null) STATE_LISTENERS.addIfAbsent(listener);
+    }
+
+    public static void removeStateListener(Runnable listener) {
+        if (listener != null) STATE_LISTENERS.remove(listener);
+    }
+
     /** Registers the framework service listener exactly once and requests an initial publication. */
     public static void initialize(Context context) {
         if (context == null) return;
@@ -158,7 +168,7 @@ public final class PluginArtifactPublisher {
         boolean enqueue;
         synchronized (LOCK) {
             long desired = nextGeneration(Math.max(state.desiredGeneration, state.publishedGeneration));
-            state = new State(desired, state.publishedGeneration, "PENDING", 0, state.serviceAvailable);
+            setStateLocked(new State(desired, state.publishedGeneration, "PENDING", 0, state.serviceAvailable));
             enqueue = !publishScheduled;
             if (enqueue) publishScheduled = true;
         }
@@ -321,8 +331,8 @@ public final class PluginArtifactPublisher {
         ServiceState removed = SERVICES.remove(remote);
         if (removed != null) removed.cancelRetry();
         synchronized (LOCK) {
-            state = new State(state.desiredGeneration, state.publishedGeneration, "SERVICE_DIED", 0,
-                    !SERVICES.isEmpty() && state.serviceAvailable);
+            setStateLocked(new State(state.desiredGeneration, state.publishedGeneration, "SERVICE_DIED", 0,
+                    !SERVICES.isEmpty() && state.serviceAvailable));
         }
     }
 
@@ -337,16 +347,16 @@ public final class PluginArtifactPublisher {
         List<RemoteService> services = snapshotServices();
         if (services.isEmpty()) {
             synchronized (LOCK) {
-                state = new State(state.desiredGeneration, state.publishedGeneration,
-                        "SERVICE_UNAVAILABLE", 0, false);
+                setStateLocked(new State(state.desiredGeneration, state.publishedGeneration,
+                        "SERVICE_UNAVAILABLE", 0, false));
             }
             return;
         }
         PublishPayload payload = preparePayload(context, generation);
         if (payload.error != null) {
             synchronized (LOCK) {
-                state = new State(state.desiredGeneration, state.publishedGeneration, payload.error, 0,
-                        state.serviceAvailable);
+                setStateLocked(new State(state.desiredGeneration, state.publishedGeneration, payload.error, 0,
+                        state.serviceAvailable));
             }
             return;
         }
@@ -381,7 +391,7 @@ public final class PluginArtifactPublisher {
                 serviceState.publishedGeneration = generation;
                 serviceState.attempts = 0;
             }
-            state = aggregateLocked(generation, attempts);
+            setStateLocked(aggregateLocked(generation, attempts));
             if (error == null) {
                 AdHookLog.i("[PluginArtifactPublisher] state confirmed available=" + state.serviceAvailable
                         + " published=" + state.publishedGeneration);
@@ -424,6 +434,29 @@ public final class PluginArtifactPublisher {
         return new State(state.desiredGeneration,
                 confirmed ? generation : state.publishedGeneration,
                 confirmed ? null : error, maxAttempts, available);
+    }
+
+    private static void setStateLocked(State next) {
+        State previous = state;
+        state = next;
+        if (next.desiredGeneration == previous.desiredGeneration
+                && next.publishedGeneration == previous.publishedGeneration
+                && next.serviceAvailable == previous.serviceAvailable
+                && java.util.Objects.equals(next.error, previous.error)) {
+            return;
+        }
+        if (STATE_LISTENERS.isEmpty()) return;
+        IO.execute(PluginArtifactPublisher::notifyListeners);
+    }
+
+    private static void notifyListeners() {
+        for (Runnable listener : STATE_LISTENERS) {
+            try {
+                listener.run();
+            } catch (Throwable ignored) {
+                // Observer failure must never interrupt publication.
+            }
+        }
     }
 
     private static void maybeRunNextGeneration(long completedGeneration) {

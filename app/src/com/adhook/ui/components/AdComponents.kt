@@ -208,6 +208,15 @@ fun AdSegmentedTabs(
     }
 }
 
+private fun isServiceDisconnectedError(error: String?): Boolean =
+    error == "SERVICE_UNAVAILABLE" || error == "SERVICE_DIED"
+
+private fun isHardPublicationError(error: String?): Boolean =
+    !error.isNullOrBlank()
+        && error != "PENDING"
+        && error != "REMOTE_UNSUPPORTED"
+        && !isServiceDisconnectedError(error)
+
 /**
  * 判断模块或远端发布通道是否存在需要提示用户的异常状态。
  * 供列表页在构造 LazyColumn item 前判断，避免空 item 触发 spacedBy 造成顶部间距偏移。
@@ -220,10 +229,12 @@ fun hasModuleStatusWarning(
 ): Boolean {
     val configError = configPublication?.error
     val pluginError = pluginPublication?.error
-    val disconnected = !serviceAvailable || configError == "SERVICE_UNAVAILABLE" || configError == "SERVICE_DIED"
+    val disconnected = !serviceAvailable
+        || isServiceDisconnectedError(configError)
+        || (installedPluginCount > 0 && isServiceDisconnectedError(pluginError))
     val unsupported = configError == "REMOTE_UNSUPPORTED" || pluginError == "REMOTE_UNSUPPORTED"
-    val hardFailure = (!configError.isNullOrBlank() && configError != "PENDING" && !disconnected)
-        || (installedPluginCount > 0 && !pluginError.isNullOrBlank() && pluginError != "PENDING" && pluginError != "NO_SERVICE")
+    val hardFailure = isHardPublicationError(configError)
+        || (installedPluginCount > 0 && isHardPublicationError(pluginError))
     return disconnected || unsupported || hardFailure
 }
 
@@ -242,10 +253,12 @@ fun AdModuleStatusCard(
     val configError = configPublication?.error
     val pluginError = pluginPublication?.error
     val pending = configError == "PENDING" || pluginError == "PENDING"
-    val disconnected = !serviceAvailable || configError == "SERVICE_UNAVAILABLE" || configError == "SERVICE_DIED"
+    val disconnected = !serviceAvailable
+        || isServiceDisconnectedError(configError)
+        || (installedPluginCount > 0 && isServiceDisconnectedError(pluginError))
     val unsupported = configError == "REMOTE_UNSUPPORTED" || pluginError == "REMOTE_UNSUPPORTED"
-    val hardFailure = (!configError.isNullOrBlank() && configError != "PENDING" && !disconnected)
-        || (installedPluginCount > 0 && !pluginError.isNullOrBlank() && pluginError != "PENDING" && pluginError != "NO_SERVICE")
+    val hardFailure = isHardPublicationError(configError)
+        || (installedPluginCount > 0 && isHardPublicationError(pluginError))
 
     if (compactOnlyOnWarning && !disconnected && !unsupported && !hardFailure) {
         return

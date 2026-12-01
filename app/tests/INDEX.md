@@ -17,7 +17,7 @@
 | `com.adhook.plugin` | InstalledPluginRoundTripTest、PluginArtifactPublisherTest、PluginInstallerTest、PluginManifestTest、PluginMarketCacheTest、PluginMarketContractTest、PluginMarketTest、PluginRuntimeEndToEndTest、PluginRuntimeTableTest、PluginSignatureTest、PluginStoreTest、PluginTrustStoreTest、PluginZipTest |
 | `com.adhook.runtime` | HookBridgeNativeAdapterTest、HookHelpersTest |
 | `com.adhook.sdk` | PanglePublicContractTest、PublicWebViewMinSdkTest、SdkCallbackAccountingTest、SdkHookRegistryTest、SdkInfrastructureAccountingTest、SdkNetworkAccountingTest、SdkOwnershipTest、SdkRuntimeRegressionTest、SensorAdBlockerTest、WeakListenerCacheTest、WebViewHookRetryTest |
-| `com.adhook.ui` | AppDetailStatsIntegrationTest、AppListRepositoryTest、ConsoleViewModelTest、DetailIntentPolicyTest、FeatureBadgeTest、ImportExportMinSdkTest、PublicResourceMinSdkTest |
+| `com.adhook.ui` | AppDetailStatsIntegrationTest、AppListRepositoryTest、ConsoleViewModelTest、DetailIntentPolicyTest、FeatureBadgeTest、ImportExportMinSdkTest、PluginViewModelTest、PublicResourceMinSdkTest |
 | `com.adhook.util` | UpdateApkVerifierTest、UpdateCheckerFlowTest、UpdateDownloadSafetyTest |
 
 ## 公共 Hook 支撑测试

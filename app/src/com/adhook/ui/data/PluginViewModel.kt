@@ -31,6 +31,8 @@ data class PluginUiState(
     val busy: Boolean = false,
     val error: String? = null,
     val message: String? = null,
+    /** Target package of the just-installed plugin for the Snackbar "去开启" action. */
+    val messageTargetPackage: String? = null,
     /** Preview awaiting user confirmation (local zip or market download). */
     val pendingPreview: PluginPreview? = null,
     /** The pending signed publisher has never been trusted; confirm must explicitly trust it. */
@@ -58,11 +60,24 @@ class PluginViewModel(
     private var refreshJob: Job? = null
     private var detailJob: Job? = null
     private var marketDetailJob: Job? = null
+    private var publicationObserveJob: Job? = null
     private var generation = 0L
     private var pendingFile: File? = null
     private var pendingMarket: MarketEntryUi? = null
 
-    init { refreshAll() }
+    init {
+        refreshAll()
+        observePublicationState()
+    }
+
+    private fun observePublicationState() {
+        publicationObserveJob?.cancel()
+        publicationObserveJob = scope.launch {
+            repository.observePublicationState().collect { publication ->
+                update { it.copy(publicationState = publication) }
+            }
+        }
+    }
 
     fun refreshAll() {
         val request = ++generation
@@ -103,6 +118,20 @@ class PluginViewModel(
                     update { it.copy(loading = false, error = failure.message ?: "插件数据加载失败，请重试") }
                 }
             }
+        }
+    }
+
+    /** Refreshes only the remote plugin-publication status without reloading store/market data. */
+    fun refreshPublicationState() {
+        scope.launch {
+            val publication = try {
+                repository.publicationState()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch
+            }
+            update { it.copy(publicationState = publication) }
         }
     }
 
@@ -297,7 +326,7 @@ class PluginViewModel(
             return
         }
         val market = pendingMarket
-        update { it.copy(busy = true, error = null, message = null) }
+        update { it.copy(busy = true, error = null, message = null, messageTargetPackage = null) }
         scope.launch {
             try {
                 val result = if (market != null) {
@@ -307,10 +336,14 @@ class PluginViewModel(
                 }
                 result.fold(
                     onSuccess = {
+                        val installedTargetPkg = repository.firstInstalledTargetPackage(
+                            preview.manifest?.targets.orEmpty()
+                        )
                         clearPending()
                         update {
                             it.copy(
                                 message = "插件安装成功；已运行的目标应用需强退重开生效",
+                                messageTargetPackage = installedTargetPkg,
                                 catalogRevision = it.catalogRevision + 1
                             )
                         }
@@ -410,7 +443,7 @@ class PluginViewModel(
 
     fun dismissError() = update { it.copy(error = null) }
 
-    fun dismissMessage() = update { it.copy(message = null) }
+    fun dismissMessage() = update { it.copy(message = null, messageTargetPackage = null) }
 
     private suspend fun reloadSourcesAndMarket() {
         val sources = repository.sources()
@@ -426,7 +459,7 @@ class PluginViewModel(
 
     private fun action(block: suspend () -> Unit) {
         if (mutableState.value.busy) return
-        update { it.copy(busy = true, error = null, message = null) }
+        update { it.copy(busy = true, error = null, message = null, messageTargetPackage = null) }
         scope.launch {
             try {
                 block()
@@ -449,6 +482,7 @@ class PluginViewModel(
         refreshJob?.cancel()
         detailJob?.cancel()
         marketDetailJob?.cancel()
+        publicationObserveJob?.cancel()
         super.onCleared()
     }
 }

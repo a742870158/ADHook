@@ -81,19 +81,11 @@ fun PluginsPage(
             viewModel.dismissError()
         }
     }
-    LaunchedEffect(state.message, state.installed, installedPackages) {
+    LaunchedEffect(state.message, state.messageTargetPackage) {
         val msg = state.message ?: return@LaunchedEffect
-        if (msg.startsWith("插件安装成功")) {
-            val newestTargetPkg = state.installed
-                .maxByOrNull { it.installedAt }
-                ?.targets
-                ?.flatMap { it.coveredPackages() }
-                ?.firstOrNull { it in installedPackages }
-            if (newestTargetPkg != null) {
-                onShowMessage(msg, "去开启") { onOpenAppDetail(newestTargetPkg) }
-            } else {
-                onShowMessage(msg, null, null)
-            }
+        val targetPkg = state.messageTargetPackage
+        if (targetPkg != null) {
+            onShowMessage(msg, "去开启") { onOpenAppDetail(targetPkg) }
         } else {
             onShowMessage(msg, null, null)
         }
@@ -106,7 +98,7 @@ fun PluginsPage(
         val publication = state.publicationState
         if (publication != null && !publication.isConfirmed && state.installed.isNotEmpty()) {
             delay(2000)
-            viewModel.refreshAll()
+            viewModel.refreshPublicationState()
         }
     }
 
