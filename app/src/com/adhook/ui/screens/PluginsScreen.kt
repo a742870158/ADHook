@@ -422,6 +422,7 @@ private fun InstalledPluginCard(
                     ) {
                         Text(
                             plugin.name,
+                            modifier = Modifier.align(Alignment.CenterVertically),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold, fontSize = 15.sp
                             ),
@@ -430,12 +431,14 @@ private fun InstalledPluginCard(
                         )
                         AdBadge(
                             text = "v${plugin.version}",
+                            modifier = Modifier.align(Alignment.CenterVertically),
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             textColor = MaterialTheme.colorScheme.primary
                         )
                         if (!plugin.filesPresent) {
                             AdBadge(
                                 text = "需重装",
+                                modifier = Modifier.align(Alignment.CenterVertically),
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 textColor = MaterialTheme.colorScheme.error
                             )

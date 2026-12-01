@@ -135,10 +135,18 @@ fun PluginMarketTab(
                 market.entries.isEmpty() -> item {
                     AdCard {
                         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                            Text("暂无可展示的插件", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (market.hiddenInstalledCount > 0) "暂无可安装或可更新的插件" else "暂无可展示的插件",
+                                style = MaterialTheme.typography.titleSmall
+                            )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "镜像源索引中没有插件条目，或索引尚未成功获取；下拉刷新重试。",
+                                if (market.hiddenInstalledCount > 0) {
+                                    "市场列表只展示未安装或有新版本的插件；已安装且没有可用更新的 " +
+                                        "${market.hiddenInstalledCount} 个插件已隐藏。"
+                                } else {
+                                    "镜像源索引中没有插件条目，或索引尚未成功获取；下拉刷新重试。"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -156,13 +164,26 @@ fun PluginMarketTab(
             }
             if (market.entries.isNotEmpty()) {
                 item {
-                    Text(
-                        "共 ${market.entries.size} 个插件 · 点击卡片查看功能与说明",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "共 ${market.entries.size} 个插件 · 点击卡片查看功能与说明",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        if (market.hiddenInstalledCount > 0) {
+                            Text(
+                                "已安装且没有可用更新的 ${market.hiddenInstalledCount} 个插件已隐藏",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -242,9 +263,6 @@ private fun MarketEntryCard(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
                             textColor = MaterialTheme.colorScheme.error
                         )
-                    }
-                    installed && !entry.updateAvailable -> {
-                        AdBadge(text = "已安装")
                     }
                     else -> Button(
                         onClick = onInstall,

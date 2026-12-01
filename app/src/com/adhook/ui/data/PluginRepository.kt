@@ -129,6 +129,17 @@ data class MarketEntryUi(
     val release: PluginMarketRelease? = null
 )
 
+/**
+ * 市场列表策略：只保留未安装或有更新的条目，有更新的排在最前，其余按名称排序。
+ * 已安装且没有更新的条目（含因 ABI/底座版本不兼容而无法更新的）不进入市场列表。
+ */
+internal fun marketListedEntries(all: Collection<MarketEntryUi>): List<MarketEntryUi> =
+    all.filter { it.updateAvailable || it.installedVersionCode == null }
+        .sortedWith(
+            compareByDescending<MarketEntryUi> { it.updateAvailable }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
+
 data class PluginPreview(
     val manifest: PluginManifest?,
     val zipSha256: String,
@@ -148,7 +159,10 @@ data class PluginImportFile(val preview: PluginPreview, val file: File)
 
 data class MarketSnapshot(
     val sources: List<MarketSourceUi> = emptyList(),
+    /** 仅包含未安装或有更新的条目，可更新条目排在最前。 */
     val entries: List<MarketEntryUi> = emptyList(),
+    /** 已安装且没有可用更新的条目数；它们不进入 [entries]，仅用于列表提示。 */
+    val hiddenInstalledCount: Int = 0,
     val warnings: List<String> = emptyList(),
     val errors: List<String> = emptyList()
 )
@@ -382,6 +396,10 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
      * Enabled sources only. [forceRefresh] downloads each index (falling back to the last successful
      * cache on failure); otherwise only the cache is read so opening the tab never silently uses
      * the network. Per-source failures are independent.
+     *
+     * The returned list is the market list: entries with an update come first, then not-installed
+     * entries; installed entries without an available update are hidden and only counted in
+     * [MarketSnapshot.hiddenInstalledCount].
      */
     suspend fun market(forceRefresh: Boolean): MarketSnapshot = withContext(io) {
         val sources = sourceStore.list()
@@ -427,12 +445,12 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
                 entries[listing.id] = mapped
             }
         }
+        // 已安装且没有更新的插件不再占用市场列表；有更新的条目排在最前。
+        val listed = marketListedEntries(entries.values)
         MarketSnapshot(
             sources = sources.map { it.toUi() },
-            entries = entries.values.sortedWith(
-                compareByDescending<MarketEntryUi> { it.updateAvailable }
-                    .thenBy { it.name.lowercase(Locale.ROOT) }
-            ),
+            entries = listed,
+            hiddenInstalledCount = entries.size - listed.size,
             warnings = warnings.distinct(),
             errors = errors.distinct()
         )
