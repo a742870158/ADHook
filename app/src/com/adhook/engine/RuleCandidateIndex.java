@@ -1,6 +1,7 @@
 package com.adhook.engine;
 
 import com.adhook.config.model.CustomRule;
+import com.adhook.config.model.RuleAnchors;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
@@ -18,11 +19,13 @@ final class RuleCandidateIndex {
     private final Map<String, List<Entry>> textExact = new HashMap<>(), textTrimmed = new HashMap<>();
     private final Map<String, List<Entry>> descExact = new HashMap<>(), descTrimmed = new HashMap<>();
     private final Map<Character, List<Entry>> textContains = new HashMap<>(), descContains = new HashMap<>();
-    final boolean needsResources, needsText, needsDescription;
+    final boolean needsResources, needsText, needsDescription, needsParentAnchor;
 
     RuleCandidateIndex(List<CustomRule> rules) {
+        boolean parentAnchor = false;
         for (int i = 0; i < rules.size(); i++) {
             CustomRule rule = rules.get(i);
+            if (!RuleAnchors.getParentResId(rule).isEmpty()) parentAnchor = true;
             String target = rule.getTargetValue();
             if (target == null || target.isEmpty()) continue;
             Entry entry = new Entry(i, rule);
@@ -38,6 +41,7 @@ final class RuleCandidateIndex {
         needsResources = !resourceNames.isEmpty();
         needsText = !textExact.isEmpty() || !textTrimmed.isEmpty() || !textContains.isEmpty();
         needsDescription = !descExact.isEmpty() || !descTrimmed.isEmpty() || !descContains.isEmpty();
+        needsParentAnchor = parentAnchor;
     }
 
     private static <K> void add(Map<K, List<Entry>> map, K key, Entry entry) {

@@ -55,6 +55,11 @@ public class HookDispatcherInstallRetryTest {
         Field posted = CustomRuleEngine.class.getDeclaredField("sRefreshPosted"); posted.setAccessible(true);
         ((java.util.concurrent.atomic.AtomicBoolean) posted.get(null)).set(false);
         Field inspectorInstalled = VisualInspector.class.getDeclaredField("sInstalled"); inspectorInstalled.setAccessible(true); inspectorInstalled.setBoolean(null, false);
+        // Grouped registration flags must reset with the "installed" marker, otherwise a later
+        // dispatch in the same JVM would skip re-registering hooks that this fixture unhooked.
+        for (String name : new String[]{"sLifecycleHooksInstalled", "sTouchHookInstalled", "sKeyHookInstalled"}) {
+            Field field = VisualInspector.class.getDeclaredField(name); field.setAccessible(true); field.setBoolean(null, false);
+        }
     }
 
     private void invokeGeneric() throws Throwable {

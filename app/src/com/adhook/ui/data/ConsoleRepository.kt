@@ -175,10 +175,11 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
         name: String,
         targetValue: String,
         parentDepth: Int,
+        parentResId: String,
         activityFilter: String,
         maxTextLength: Int
     ): Boolean = mutate {
-        subscriptions.updatePickerRule(pkg, id, name, targetValue, parentDepth, activityFilter, maxTextLength)
+        subscriptions.updatePickerRule(pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
     }
 
     suspend fun setSubscriptionEnabled(id: Long, enabled: Boolean): Boolean = mutate { subscriptions.setSubscriptionEnabled(id, enabled) }

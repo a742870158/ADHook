@@ -39,9 +39,14 @@ public class ConfigProvider extends ContentProvider {
     public static final String METHOD_SET_INSPECTOR_ENABLED = "setInspectorEnabled";
     public static final String METHOD_SET_GLOBAL_SDK_ENABLED = "setGlobalSdkEnabled";
     public static final String METHOD_REPORT_RUNTIME_STATS = "reportRuntimeStats";
+    public static final String METHOD_GET_PICKER_RULES = "getPickerRules";
+    public static final String METHOD_SET_CUSTOM_RULE_ENABLED = "setCustomRuleEnabled";
 
     private static final int MAX_RULE_JSON_LENGTH = 16 * 1024;
     private static final int MAX_RULES_PER_APP = 500;
+    /** 宿主内拾取规则面板最多拉取 64 条规则，紧凑 JSON 总量限制在 32KB 内。 */
+    static final int MAX_PICKER_RULES = 64;
+    private static final int MAX_PICKER_RULES_JSON_LENGTH = 32 * 1024;
     private final StatsRateLimiter statsLimiter = new StatsRateLimiter();
     private volatile HostAuthorizationStore authorizationStore;
 
@@ -69,6 +74,13 @@ public class ConfigProvider extends ContentProvider {
                 }
                 case METHOD_GET_APP_CONFIG -> result.putString("json",
                         manager().getAppConfigSnapshot(arg).toJson().toString());
+                case METHOD_GET_PICKER_RULES -> {
+                    // Panel list: only the caller's own picker rules, bounded and tolerant per entry.
+                    AppConfig pickerConfig = manager().getAppConfigSnapshot(arg);
+                    if (pickerConfig != null) result.putString("json",
+                            pickerRulesJson(pickerConfig.getCustomRules(), MAX_PICKER_RULES,
+                                    MAX_PICKER_RULES_JSON_LENGTH));
+                }
                 case METHOD_GET_GLOBAL_CONFIG -> result.putString("json",
                         manager().getGlobalConfigSnapshot().toJson().toString());
                 case METHOD_IS_FEATURE_ENABLED -> {
@@ -105,6 +117,17 @@ public class ConfigProvider extends ContentProvider {
                     String id = string(extras, "ruleId");
                     if (!ConfigInputPolicy.isRuleId(id)) return result;
                     result.putBoolean("success", manager().removeCustomRule(arg, id));
+                }
+                case METHOD_SET_CUSTOM_RULE_ENABLED -> {
+                    String id = string(extras, "ruleId");
+                    if (!ConfigInputPolicy.isRuleId(id)) return result;
+                    boolean enabled = requiredBool(extras, "enabled");
+                    synchronized (manager()) {
+                        // A host may only toggle its own picker rules, never a subscription's identity.
+                        if (!caller.canWriteGlobal()
+                                && !isPickerRule(manager().getAppConfigSnapshot(arg), id)) return result;
+                        result.putBoolean("success", manager().setRuleEnabled(arg, id, enabled));
+                    }
                 }
                 case METHOD_SET_FEATURE_ENABLED -> {
                     String feature = string(extras, "featureId");
@@ -181,8 +204,53 @@ public class ConfigProvider extends ContentProvider {
         return (Boolean) value;
     }
 
+    /** A present non-Boolean value is invalid input, not a default. */
+    @SuppressWarnings("deprecation")
+    private static boolean requiredBool(Bundle extras, String key) {
+        Object value = extras == null ? null : extras.get(key);
+        if (!(value instanceof Boolean)) throw new IllegalArgumentException("Expected boolean");
+        return (Boolean) value;
+    }
+
+    /**
+     * Bounded, per-entry tolerant projection for the in-host picker panel. Only picker rules with
+     * a valid identity and no subscription namespace are exposed; the result is always a complete
+     * JSON array within {@code maxJsonLength}, so truncation cannot yield invalid JSON.
+     */
+    static String pickerRulesJson(java.util.List<CustomRule> rules, int maxRules, int maxJsonLength) {
+        if (rules == null || maxRules <= 0 || maxJsonLength < 2) return "[]";
+        StringBuilder json = new StringBuilder("[");
+        int count = 0;
+        for (CustomRule rule : rules) {
+            if (count >= maxRules) break;
+            if (!isPickerRule(rule) || !ConfigInputPolicy.isRuleId(rule.getId())) continue;
+            final String entry;
+            try {
+                entry = rule.toJson().toString();
+            } catch (Throwable malformed) {
+                continue; // One broken rule must not hide the rest of the panel list.
+            }
+            // Reserve the closing bracket so bounded truncation still yields a complete JSON array.
+            if (json.length() + entry.length() + (count == 0 ? 0 : 1) + 1 > maxJsonLength) break;
+            if (count > 0) json.append(',');
+            json.append(entry);
+            count++;
+        }
+        return json.append(']').toString();
+    }
+
+    /** True only when the identified rule exists and is a picker rule the host may toggle. */
+    private static boolean isPickerRule(AppConfig config, String ruleId) {
+        if (config == null || ruleId == null) return false;
+        for (CustomRule rule : config.getCustomRules()) {
+            if (rule != null && ruleId.equals(rule.getId())) return isPickerRule(rule);
+        }
+        return false;
+    }
+
     private static boolean isPickerRule(CustomRule rule) {
-        return (rule.getSource() == null || CustomRule.SOURCE_PICKER.equals(rule.getSource()))
+        return rule != null
+                && (rule.getSource() == null || CustomRule.SOURCE_PICKER.equals(rule.getSource()))
                 && (rule.getRuleNamespace() == null || rule.getRuleNamespace().isEmpty());
     }
 

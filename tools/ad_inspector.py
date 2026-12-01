@@ -334,49 +334,6 @@ def cmd_log(args):
         print(l)
 
 
-def cmd_pull_dump(args):
-    """拉取拾取器在手机上 Dump 的逆向线索 JSON"""
-    pkg = args.pkg
-    remote_dir = f"/sdcard/ADHook/dump/{pkg}"
-    local_dir = os.path.join(WORKSPACE_DIR, "dump", pkg)
-    os.makedirs(local_dir, exist_ok=True)
-
-    print(f"[*] 正在检查手机端 Dump 线索: {remote_dir}...")
-    file_list = run_cmd([ADB, "shell", "ls", "-t", remote_dir]).strip().splitlines()
-    valid_files = [f.strip() for f in file_list if f.strip().endswith(".json")]
-
-    if not valid_files:
-        print(f"[!] 手机端 {remote_dir} 暂无 dump 线索文件，请先在手机拾取器中点击 [Dump 逆向日志]")
-        return
-
-    latest_file = valid_files[0]
-    remote_path = f"{remote_dir}/{latest_file}"
-    local_path = os.path.join(local_dir, latest_file)
-
-    print(f"[+] 发现最新线索文件: {latest_file}")
-    run_cmd([ADB, "pull", remote_path, local_path])
-
-    if os.path.exists(local_path):
-        print(f"[+] 成功拉取到本地: {local_path}")
-        print("=" * 60)
-        try:
-            import json
-            with open(local_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-                print(f"  宿主包名: {data.get('package')}")
-                print(f"  当前界面: {data.get('activity')}")
-                view_info = data.get("view", {})
-                print(f"  选中 View: {view_info.get('class')} (ID: {view_info.get('id_entry')})")
-                rv_ctx = data.get("recycler_context")
-                if rv_ctx:
-                    print(f"  ★ 命中 ViewHolder: {rv_ctx.get('view_holder_class')}")
-                    print(f"  ★ ItemViewType: {rv_ctx.get('item_view_type')}")
-        except Exception as e:
-            print(f"  解析线索失败: {e}")
-        print("=" * 60)
-        print("💡 接下来可直接执行:")
-        print(f'   python tools/ad_inspector.py jadx-class "<APK路径>" "<目标类名>"')
-
 
 def main():
     parser = argparse.ArgumentParser(description="ADHook 专属广告逆向与定位军刀")
@@ -416,11 +373,6 @@ def main():
     p_log.add_argument("pkg", help="目标宿主包名")
     p_log.add_argument("-n", "--lines", type=int, default=40, help="展示最后 N 行日志 (默认 40)")
     p_log.set_defaults(func=cmd_log)
-
-    # pull-dump
-    p_pull = subparsers.add_parser("pull-dump", help="拉取手机端拾取器 Dump 的最新逆向线索 JSON")
-    p_pull.add_argument("pkg", help="目标宿主包名，如 com.xingin.xhs")
-    p_pull.set_defaults(func=cmd_pull_dump)
 
     args = parser.parse_args()
     args.func(args)

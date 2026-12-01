@@ -32,6 +32,7 @@ public class CustomRule {
     private int parentDepth;     // 向上折叠的层数：0=自身，-1=自动追溯列表条目根卡片，>0=指定层级
     private String source = SOURCE_PICKER; // 规则来源：picker / remote
     private String activityFilter = "";    // 可选：限定生效的 Activity 类名（多个用逗号分隔，支持后缀/子串匹配）
+    private String parentResId = "";       // 可选：限定命中节点必须位于该资源 ID 容器内（结构锚，空=不限制）
     private int maxTextLength = 0;         // 可选：TYPE_TEXT 匹配时的最大文本长度（0=不限制，防止短词误伤长正文）
     // Defaults preserve hand-written/picker rule semantics.
     private String textProperty = "any";   // any / text / desc
@@ -99,6 +100,9 @@ public class CustomRule {
             if (activityFilter != null && !activityFilter.isEmpty()) {
                 json.put("activityFilter", activityFilter);
             }
+            if (parentResId != null && !parentResId.isEmpty()) {
+                json.put("parentResId", parentResId);
+            }
             if (maxTextLength > 0) {
                 json.put("maxTextLength", maxTextLength);
             }
@@ -124,6 +128,7 @@ public class CustomRule {
         rule.parentDepth = json.optInt("parentDepth", PARENT_DEPTH_SELF);
         rule.source = source;
         rule.activityFilter = json.optString("activityFilter", "");
+        rule.parentResId = json.optString("parentResId", "");
         rule.maxTextLength = Math.max(0, json.optInt("maxTextLength", 0));
         rule.textProperty = json.optString("textProperty", "any");
         rule.textMatchMode = json.optString("textMatchMode", "contains");
@@ -144,6 +149,7 @@ public class CustomRule {
         result.enabled = enabled;
         result.createTime = createTime;
         result.activityFilter = activityFilter;
+        result.parentResId = parentResId;
         result.maxTextLength = maxTextLength;
         result.textProperty = textProperty;
         result.textMatchMode = textMatchMode;
@@ -211,5 +217,18 @@ public class CustomRule {
     public int getMaxTextLength() { return maxTextLength; }
     public void setMaxTextLength(int maxTextLength) {
         this.maxTextLength = Math.max(0, maxTextLength);
+    }
+
+    /**
+     * 结构锚访问器：刻意保持包内可见。
+     * CustomRule 属于插件 ABI 闭包（AppConfig 引用），public 新增成员会改变 ABI surface；
+     * 跨包调用统一走 {@link RuleAnchors}。
+     */
+    String parentResIdValue() {
+        return parentResId != null ? parentResId : "";
+    }
+
+    void parentResIdValue(String value) {
+        this.parentResId = value != null ? value.trim() : "";
     }
 }

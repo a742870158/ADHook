@@ -21,11 +21,16 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.util.ReflectionHelpers;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
+import java.util.List;
 
 import static org.junit.Assert.*;
 
+/**
+ * 拾取器运行态门禁：开关关闭不挂任何窗口；开启后绘制层/控制面板就绪；退出只释放自己的折叠 lease。
+ *
+ * 触摸 hook 本身由 Robolectric 下的 Activity.dispatchTouchEvent 直接调用覆盖（见 {@link InspectorTapGestureTest}），
+ * 这里只验证窗口与规则所有权边界。
+ */
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = 35, shadows = {InspectorRuntimeGateTest.Client.class, HookTestShadows.Bridge.class})
 public class InspectorRuntimeGateTest {
@@ -36,19 +41,30 @@ public class InspectorRuntimeGateTest {
     @Implements(value = ConfigClient.class, isInAndroidSdk = false)
     public static class Client {
         static AppConfig app;
-        @Implementation protected static boolean isHookEnabledCached(String pkg) {
+
+        @Implementation
+        protected static boolean isHookEnabledCached(String pkg) {
             return app != null && app.isHookEnabled();
         }
-        @Implementation protected static AppConfig getAppConfigCached(String pkg) { return app; }
-        @Implementation protected static boolean isInspectorEnabledFresh(String pkg) {
+
+        @Implementation
+        protected static AppConfig getAppConfigCached(String pkg) {
+            return app;
+        }
+
+        @Implementation
+        protected static boolean isInspectorEnabledFresh(String pkg) {
             throw new AssertionError("Inspector callback must not use config transport");
         }
-        @Implementation protected static AppConfig getAppConfig(String pkg) {
+
+        @Implementation
+        protected static AppConfig getAppConfig(String pkg) {
             throw new AssertionError("Inspector callback must not use config transport");
         }
     }
 
-    @Before public void setUp() {
+    @Before
+    public void setUp() {
         visibilityHookInstalled = ReflectionHelpers.getStaticField(ViewCollapser.class, "visibilityHookInstalled");
         ReflectionHelpers.setStaticField(ViewCollapser.class, "visibilityHookInstalled", true);
         controller = Robolectric.buildActivity(Activity.class).setup().visible();
@@ -57,7 +73,8 @@ public class InspectorRuntimeGateTest {
         Client.app.setInspectorEnabled(true);
     }
 
-    @After public void tearDown() {
+    @After
+    public void tearDown() {
         VisualInspector.dismissAll(activity);
         ReflectionHelpers.setStaticField(VisualInspector.class, "sLastScheduledActivityRef", null);
         ReflectionHelpers.setStaticField(ViewCollapser.class, "visibilityHookInstalled", visibilityHookInstalled);
@@ -65,38 +82,70 @@ public class InspectorRuntimeGateTest {
         controller.pause().stop().destroy();
     }
 
-    @Test public void unknownConfigOrInspectorDisabledNeverAttachesOverlay() {
+    @Test
+    public void unknownConfigOrInspectorDisabledNeverAttachesWindows() {
         String pkg = activity.getPackageName();
         Client.app = null;
         VisualInspector.scheduleAttachFab(activity, pkg, true);
         VisualInspector.startInspectMode(activity, pkg);
-        assertNull(ReflectionHelpers.getStaticField(VisualInspector.class, "sCurrentOverlay"));
-        assertNull(ReflectionHelpers.getStaticField(VisualInspector.class, "sCurrentFab"));
+        assertNull(VisualInspector.sessionForTest());
+        assertNull(VisualInspector.panelForTest());
+        assertNull(VisualInspector.drawLayerForTest());
+        assertNull(VisualInspector.fabForTest());
+
         Client.app = new AppConfig(pkg);
         Client.app.setInspectorEnabled(false);
         VisualInspector.startInspectMode(activity, pkg);
-        assertNull(ReflectionHelpers.getStaticField(VisualInspector.class, "sCurrentOverlay"));
+        assertNull(VisualInspector.sessionForTest());
     }
 
-    @Test public void previewExecutionIsGatedAndDismissalReleasesOnlyItsOwnLease() throws Exception {
-        Class<?> overlayType = Class.forName("com.adhook.inspector.VisualInspector$InspectorOverlayView");
-        Constructor<?> constructor = overlayType.getDeclaredConstructor(Activity.class, String.class);
-        constructor.setAccessible(true);
-        Object overlay = constructor.newInstance(activity, activity.getPackageName());
+    @Test
+    public void enabledStartAttachesDrawLayerAndPanelThenDismissDetaches() {
+        String pkg = activity.getPackageName();
+        VisualInspector.startInspectMode(activity, pkg);
+        assertNotNull(VisualInspector.sessionForTest());
+        assertNotNull(VisualInspector.drawLayerForTest());
+        assertNotNull(VisualInspector.panelForTest());
+        assertTrue(VisualInspector.panelForTest().isAttached());
+        assertTrue(VisualInspector.drawLayerForTest().isAttached());
+        assertTrue(VisualInspector.panelInfoForTest().contains("点一下"));
+
+        VisualInspector.dismissAll(activity);
+        assertNull(VisualInspector.sessionForTest());
+        assertNull(VisualInspector.drawLayerForTest());
+        assertNull(VisualInspector.panelForTest());
+    }
+
+    @Test
+    public void previewExecutionIsGatedAndDismissalReleasesOnlyItsOwnLease() {
+        String pkg = activity.getPackageName();
+        VisualInspector.startInspectMode(activity, pkg);
+        InspectorSession session = VisualInspector.sessionForTest();
+        assertNotNull(session);
+
         View selected = new View(activity);
         selected.setLayoutParams(new ViewGroup.LayoutParams(100, 80));
-        ReflectionHelpers.setField(overlay, "selectedView", selected);
-        Method toggle = overlayType.getDeclaredMethod("toggleCollapseTest");
-        toggle.setAccessible(true);
-        toggle.invoke(overlay); // Hook is on by default and the inspector switch is enabled.
+        View root = activity.getWindow().getDecorView();
+        session.setSelection(root, selected, List.of(selected));
+        assertTrue(session.toggleCollapsePreview());
         assertEquals(View.GONE, selected.getVisibility());
+
         Object otherOwner = new Object();
         ViewCollapser.preventExpansion(selected, otherOwner);
-        ReflectionHelpers.setStaticField(VisualInspector.class, "sCurrentOverlay", overlay);
-        VisualInspector.dismissOverlay(activity);
+        VisualInspector.dismissAll(activity);
         assertEquals(View.GONE, selected.getVisibility());
+
         ViewCollapser.restore(selected, otherOwner);
         assertEquals(View.VISIBLE, selected.getVisibility());
         assertEquals(80, selected.getLayoutParams().height);
+    }
+
+    @Test
+    public void toggleEntersAndExitsInspectMode() {
+        String pkg = activity.getPackageName();
+        VisualInspector.toggleInspectMode(activity, pkg);
+        assertNotNull(VisualInspector.sessionForTest());
+        VisualInspector.toggleInspectMode(activity, pkg);
+        assertNull(VisualInspector.sessionForTest());
     }
 }

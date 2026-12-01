@@ -10,6 +10,7 @@ import android.view.View;
 import android.widget.TextView;
 
 import com.adhook.config.ConfigClient;
+import com.adhook.config.model.RuleAnchors;
 import com.adhook.config.model.AppConfig;
 import com.adhook.config.model.CustomRule;
 import com.adhook.core.FeatureGuard;
@@ -46,7 +47,9 @@ import com.adhook.runtime.HookHelpers;
  * 3. 热路径日志统一走 AdHookLog.d（仅 verbose 模式输出）；
  * 4. 本地开关控制本地来源，remote 由订阅投影 enabled 控制；无有效折叠规则时 O(1) 短路。
  *    本类只执行折叠，不执行任何点击。
- * 5. 绑定/回收及配置更新按 source/rule/target 释放 lease，不影响 native 的独立永久折叠。
+ * 5. 绑定/回收及配置更新按 source/rule/target 释放 lease，不影响 native 的独立永久折叠；
+ * 6. parentResId 结构锚只在基础匹配成功且规则带锚时才回溯祖先链（≤64 层），
+ *    由 RuleCandidateIndex.needsParentAnchor 门控，无锚规则与未命中节点不产生额外开销。
  */
 public final class CustomRuleEngine {
 
@@ -77,6 +80,9 @@ public final class CustomRuleEngine {
 
     /** 本应用资源 id 的包高位（0x7f），非该高位的 id 不做资源名解析。 */
     private static final int APP_RES_ID_PACKAGE = 0x7f;
+
+    /** 结构锚祖先回溯上限；与规则层 128 字符锚上限一起保证单次校验有界。 */
+    private static final int MAX_PARENT_ANCHOR_DEPTH = 64;
 
     /** 本地开关与当前宿主有效折叠规则存在性缓存，5 秒最多刷新一次。
      *  Hook 只负责折叠，不执行点击。 */
@@ -441,43 +447,14 @@ public final class CustomRuleEngine {
 
         // 若规则声明了 Activity 过滤条件，先核验当前 View 所属的 Activity 类名
         String actFilter = rule.getActivityFilter();
-        if (actFilter != null && !actFilter.isEmpty()) {
-            if (!matchesActivityFilter(view, actFilter, rule.isExactActivityFilter())) {
-                return false;
-            }
+        if (actFilter != null && !actFilter.isEmpty()
+                && !matchesActivityFilter(view, actFilter, rule.isExactActivityFilter())) {
+            return false;
         }
 
         switch (type) {
             case CustomRule.TYPE_RES_ID -> {
-                int id = view.getId();
-                // 0x7f 开头才是本应用资源 id；generateViewId() 生成的是 0x00xxxxxx 等，直接排除，
-                // 避免 getResourceEntryName 抛 NotFoundException 形成异常驱动的热路径开销
-                if (id == View.NO_ID || id <= 0 || (id >>> 24) != APP_RES_ID_PACKAGE) {
-                    return false;
-                }
-
-                Resources res = view.getResources();
-                if (res == null) return false;
-                Map<String, Boolean> tableCache = sResIdMatchCache.computeIfAbsent(res, ignored -> new ConcurrentHashMap<>());
-                String cacheKey = rule.isExactResourceId() + ":" + target + "#" + id;
-                Boolean cached = tableCache.get(cacheKey);
-                if (cached != null) return cached;
-
-                boolean matched = false;
-                try {
-                    if (rule.isExactResourceId()) {
-                        matched = target.equals(res.getResourceName(id));
-                    } else {
-                        String entryName = res.getResourceEntryName(id);
-                        matched = target.equals(entryName) || target.endsWith("/" + entryName);
-                        if (!matched) matched = target.equals(res.getResourceName(id));
-                    }
-                } catch (Throwable ignored) {
-                    // A missing resource is negatively cached for this resource table only.
-                }
-                if (tableCache.size() > RES_ID_CACHE_MAX_SIZE) tableCache.clear();
-                tableCache.put(cacheKey, matched);
-                return matched;
+                if (!matchesResourceId(view, rule, target)) return false;
             }
             case CustomRule.TYPE_CLASS_NAME -> {
                 // 安全防误杀：若目标属于常见宽泛通用容器类，拒绝作为纯类名折叠，避免全局误杀同类条目
@@ -485,16 +462,76 @@ public final class CustomRuleEngine {
                     return false;
                 }
                 String clsName = view.getClass().getName();
-                return clsName.equals(target) || clsName.endsWith("." + target);
+                if (!clsName.equals(target) && !clsName.endsWith("." + target)) return false;
             }
             case CustomRule.TYPE_TEXT -> {
                 String property = rule.getTextProperty();
-                if (!"desc".equals(property) && view instanceof TextView
-                        && matchesText(attributes.text, target, rule)) return true;
-                return !"text".equals(property) && matchesText(attributes.description, target, rule);
+                boolean textMatched = !"desc".equals(property) && view instanceof TextView
+                        && matchesText(attributes.text, target, rule);
+                if (!textMatched && ("text".equals(property) || !matchesText(attributes.description, target, rule))) {
+                    return false;
+                }
+            }
+            default -> {
+                return false;
             }
         }
-        return false;
+
+        // 结构锚终检：基础匹配成功后才会触碰祖先链，且规则无锚时直接放行（惰性，热路径无每节点常驻成本）。
+        String parentResId = RuleAnchors.getParentResId(rule);
+        return parentResId.isEmpty() || attributes.matchesParentAnchor(view, parentResId);
+    }
+
+    private static boolean matchesResourceId(View view, CustomRule rule, String target) {
+        int id = view.getId();
+        // 0x7f 开头才是本应用资源 id；generateViewId() 生成的是 0x00xxxxxx 等，直接排除，
+        // 避免 getResourceEntryName 抛 NotFoundException 形成异常驱动的热路径开销
+        if (id == View.NO_ID || id <= 0 || (id >>> 24) != APP_RES_ID_PACKAGE) {
+            return false;
+        }
+
+        Resources res = view.getResources();
+        if (res == null) return false;
+        Map<String, Boolean> tableCache = sResIdMatchCache.computeIfAbsent(res, ignored -> new ConcurrentHashMap<>());
+        String cacheKey = rule.isExactResourceId() + ":" + target + "#" + id;
+        Boolean cached = tableCache.get(cacheKey);
+        if (cached != null) return cached;
+
+        boolean matched = false;
+        try {
+            if (rule.isExactResourceId()) {
+                matched = target.equals(res.getResourceName(id));
+            } else {
+                String entryName = res.getResourceEntryName(id);
+                matched = target.equals(entryName) || target.endsWith("/" + entryName);
+                if (!matched) matched = target.equals(res.getResourceName(id));
+            }
+        } catch (Throwable ignored) {
+            // A missing resource is negatively cached for this resource table only.
+        }
+        if (tableCache.size() > RES_ID_CACHE_MAX_SIZE) tableCache.clear();
+        tableCache.put(cacheKey, matched);
+        return matched;
+    }
+
+    /**
+     * 结构锚候选名：命中节点的祖先（不含自身，≤64 层）资源 entry name 或完整资源名。
+     * 仅当规则带锚时经 NodeAttributes 惰性调用一次；非 0x7f 资源 id 直接跳过，避免异常驱动控制流。
+     */
+    private static Set<String> collectAncestorResourceNames(View view) {
+        Set<String> names = new HashSet<>();
+        View current = view;
+        for (int depth = 0; depth < MAX_PARENT_ANCHOR_DEPTH; depth++) {
+            if (!(current.getParent() instanceof View parent)) break;
+            current = parent;
+            int id = parent.getId();
+            if (id == View.NO_ID || id <= 0 || (id >>> 24) != APP_RES_ID_PACKAGE) continue;
+            Resources resources = parent.getResources();
+            if (resources == null) continue;
+            try { names.add(resources.getResourceEntryName(id)); } catch (Throwable ignored) { }
+            try { names.add(resources.getResourceName(id)); } catch (Throwable ignored) { }
+        }
+        return names;
     }
 
     private static boolean matchesText(CharSequence raw, String target, CustomRule rule) {
@@ -541,6 +578,9 @@ public final class CustomRuleEngine {
         final Resources resources;
         final boolean readText, readDescription;
         final String text, description, resourceName, resourceEntry;
+        final boolean needsParentAnchor;
+        /** Lazily built once per node; only anchored-rule evaluation touches the ancestor chain. */
+        private Set<String> ancestorResourceNames;
         NodeAttributes(View view, RuleCandidateIndex index) {
             id = view.getId(); resources = view.getResources();
             readText = index.needsText && view instanceof TextView;
@@ -553,6 +593,13 @@ public final class CustomRuleEngine {
                 try { entry = resources.getResourceEntryName(id); } catch (Resources.NotFoundException ignored) { }
             }
             resourceName = name; resourceEntry = entry;
+            needsParentAnchor = index.needsParentAnchor;
+        }
+        /** Strict equality against either the entry name or the fully qualified resource name. */
+        boolean matchesParentAnchor(View view, String anchor) {
+            if (!needsParentAnchor) return false;
+            if (ancestorResourceNames == null) ancestorResourceNames = collectAncestorResourceNames(view);
+            return ancestorResourceNames.contains(anchor);
         }
         boolean current(View view) {
             return id == view.getId() && resources == view.getResources()

@@ -1,6 +1,7 @@
 package com.adhook.config.security;
 
 import com.adhook.config.model.CustomRule;
+import com.adhook.config.model.RuleAnchors;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import java.util.Arrays;
@@ -8,6 +9,7 @@ import java.util.Arrays;
 /** Validate raw types before tolerant model deserialization can drop or coerce constraints. */
 public final class RulePayloadPolicy {
     public static final int MAX_JSON_LENGTH = 16 * 1024;
+    public static final int MAX_PARENT_RES_ID_LENGTH = 128;
     private RulePayloadPolicy() {}
 
     public static CustomRule parse(String json) {
@@ -17,9 +19,12 @@ public final class RulePayloadPolicy {
             Object root = reader.nextValue();
             if (!(root instanceof JSONObject) || reader.nextClean() != 0) return null;
             JSONObject raw = (JSONObject) root;
+            // CustomRule.toJson currently emits at most 21 fields; the cap leaves headroom for
+            // forward-compatible extras while still bounding unknown-field payloads.
             if (raw.length() > 24) return null;
             for (String key : new String[]{"id", "name", "type", "targetValue", "action", "source", "activityFilter",
-                    "textProperty", "textMatchMode", "ruleNamespace", "subscriptionId", "subscriptionPackage", "externalRuleId"}) {
+                    "textProperty", "textMatchMode", "ruleNamespace", "subscriptionId", "subscriptionPackage",
+                    "externalRuleId", "parentResId"}) {
                 if (raw.has(key) && !(raw.get(key) instanceof String)) return null;
             }
             for (String key : new String[]{"enabled", "trimText", "exactActivityFilter", "exactResourceId"}) {
@@ -34,6 +39,7 @@ public final class RulePayloadPolicy {
             if (rule.getTargetValue() == null || rule.getTargetValue().trim().isEmpty() || rule.getTargetValue().length() > 2000) return null;
             if (rule.getName() != null && rule.getName().length() > 200) return null;
             if (rule.getActivityFilter() != null && rule.getActivityFilter().length() > 512) return null;
+            if (RuleAnchors.getParentResId(rule).length() > MAX_PARENT_RES_ID_LENGTH) return null;
             if (!Arrays.asList("any", "text", "desc").contains(rule.getTextProperty())
                     || !Arrays.asList("contains", "equals").contains(rule.getTextMatchMode())) return null;
             return rule;

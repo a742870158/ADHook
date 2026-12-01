@@ -84,10 +84,11 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
         name: String,
         targetValue: String,
         parentDepth: Int,
+        parentResId: String,
         activityFilter: String,
         maxTextLength: Int
     ) = change(successNotice = "规则已更新") { pkg ->
-        repository.updatePickerRule(pkg, id, name, targetValue, parentDepth, activityFilter, maxTextLength)
+        repository.updatePickerRule(pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
     }
 
     fun dismissError() { mutableState.value = mutableState.value.copy(error = null) }

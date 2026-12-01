@@ -4,6 +4,7 @@ import android.content.Context
 import com.adhook.config.ConfigManager
 import android.util.AtomicFile
 import com.adhook.config.model.CustomRule
+import com.adhook.config.model.RuleAnchors
 import com.adhook.config.model.Subscription
 import com.adhook.config.model.SubscriptionApp
 import com.adhook.config.model.SubscriptionRuleItem
@@ -147,6 +148,8 @@ class SubscriptionManager private constructor(context: Context) {
             "androidx.constraintlayout.widget.ConstraintLayout",
             "miuix.flexible.view.HyperCellLayout"
         )
+        /** Structural anchor: resource entry name or full `pkg:id/name`; empty means no anchor. */
+        internal val PICKER_PARENT_RES_ID_PATTERN = Regex("[A-Za-z0-9_.:/-]{1,128}")
         @JvmStatic fun validateBackupJson(subsArr: JSONArray?, overrideObj: JSONObject?, metaObj: JSONObject?): Boolean =
             SubscriptionBackupCodec.validate(subsArr, overrideObj, metaObj)
         @Volatile private var instance: SubscriptionManager? = null
@@ -369,14 +372,17 @@ class SubscriptionManager private constructor(context: Context) {
         name: String,
         targetValue: String,
         parentDepth: Int,
+        parentResId: String,
         activityFilter: String,
         maxTextLength: Int
     ): Boolean {
         val trimmedTarget = targetValue.trim()
         val trimmedName = name.trim().ifEmpty { "自定义规则" }
         val trimmedFilter = activityFilter.trim()
+        val trimmedParentResId = parentResId.trim()
         if (trimmedTarget.isEmpty() || trimmedTarget.length > 2000) return false
         if (trimmedName.length > 200 || trimmedFilter.length > 512) return false
+        if (trimmedParentResId.isNotEmpty() && !PICKER_PARENT_RES_ID_PATTERN.matches(trimmedParentResId)) return false
         if (parentDepth !in -1..100 || maxTextLength !in 0..2000) return false
         return sourceTransaction {
             val cm = ConfigManager.getInstance(appContext)
@@ -389,6 +395,7 @@ class SubscriptionManager private constructor(context: Context) {
                     val config = configs[pkg] ?: return@synchronized false
                     val rule = config.customRules.firstOrNull { it.id == id } ?: return@synchronized false
                     val isPicker = (rule.source == null || rule.source == CustomRule.SOURCE_PICKER)
+                        && rule.ruleNamespace.isNullOrEmpty()
                         && RuleIdentity.fromRule(rule) == null
                     if (!isPicker) return@synchronized false
                     if (rule.type == CustomRule.TYPE_CLASS_NAME && trimmedTarget in DANGEROUS_GENERIC_CLASSES) {
@@ -397,6 +404,7 @@ class SubscriptionManager private constructor(context: Context) {
                     rule.name = trimmedName
                     rule.targetValue = trimmedTarget
                     rule.parentDepth = parentDepth
+                    RuleAnchors.setParentResId(rule, trimmedParentResId)
                     rule.activityFilter = trimmedFilter
                     rule.maxTextLength = if (rule.type == CustomRule.TYPE_TEXT) maxTextLength else 0
                     committed = cm.saveSynchronously()

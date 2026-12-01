@@ -2,6 +2,7 @@ package com.adhook.config.security;
 
 import com.adhook.config.model.AppConfig;
 import com.adhook.config.model.CustomRule;
+import com.adhook.config.model.RuleAnchors;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.Iterator;
@@ -12,7 +13,8 @@ public final class ConfigSnapshotPolicy {
 
     private static boolean validRuleScalars(JSONObject raw) throws org.json.JSONException {
         for (String key : new String[]{"id", "name", "type", "targetValue", "action", "source", "activityFilter",
-                "textProperty", "textMatchMode", "ruleNamespace", "subscriptionId", "subscriptionPackage", "externalRuleId"}) {
+                "textProperty", "textMatchMode", "ruleNamespace", "subscriptionId", "subscriptionPackage",
+                "externalRuleId", "parentResId"}) {
             if (raw.has(key) && !(raw.get(key) instanceof String)) return false;
         }
         for (String key : new String[]{"enabled", "trimText", "exactActivityFilter", "exactResourceId"}) {
@@ -72,6 +74,7 @@ public final class ConfigSnapshotPolicy {
                         if (!java.util.Arrays.asList("any", "text", "desc").contains(rule.getTextProperty())
                                 || !java.util.Arrays.asList("equals", "contains").contains(rule.getTextMatchMode())) return false;
                         if (rule.getMaxTextLength() < 0 || rule.getParentDepth() < -1) return false;
+                        if (RuleAnchors.getParentResId(rule).length() > RulePayloadPolicy.MAX_PARENT_RES_ID_LENGTH) return false;
                     }
                 }
                 if (AppConfig.fromJson(app) == null) return false;

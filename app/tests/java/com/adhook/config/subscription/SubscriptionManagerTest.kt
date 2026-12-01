@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import com.adhook.config.ConfigManager
 import com.adhook.config.model.CustomRule
+import com.adhook.config.model.RuleAnchors
 import com.adhook.config.model.Subscription
 import com.adhook.config.model.SubscriptionApp
 import com.adhook.config.model.SubscriptionRuleItem
@@ -45,7 +46,18 @@ class SubscriptionManagerTest {
             override fun getDataDir(): File = temporary.root
             override fun createDeviceProtectedStorageContext(): Context = this
         }
-        cm = ConfigManager.getInstance(context)
+        // Robolectric runs AdHookApplication.onCreate(), which queues a RemoteConfigPublisher task that calls
+        // ConfigManager.getInstance(application) on an IO thread. If it wins this race, the singleton points
+        // config IO at the Robolectric app data dir instead of this test's files dir and disk-failure cases stop
+        // failing. Re-create until the singleton is bound to the test context; the pending task is one-shot and
+        // resolves to whichever instance is already installed.
+        val configContext = ConfigManager::class.java.getDeclaredField("context").apply { isAccessible = true }
+        var attempts = 0
+        do {
+            resetSingleton(ConfigManager::class.java, "sInstance")
+            cm = ConfigManager.getInstance(context)
+        } while (configContext.get(cm) !== context && ++attempts < 10)
+        assertTrue("ConfigManager must be bound to the test context", configContext.get(cm) === context)
         manager = SubscriptionManager.getInstance(context)
     }
 
@@ -110,6 +122,31 @@ class SubscriptionManagerTest {
         val exported = manager.getLocalSubscription()
         assertEquals(setOf("off", "on"), exported.apps.single().rules.map { it.id }.toSet())
         assertFalse(exported.apps.single().rules.first { it.id == "off" }.enabled)
+    }
+
+    @Test fun localSubscriptionRoundTripKeepsStructuralAnchor() {
+        val anchored = CustomRule("anchor", "text", "限时福利", "collapse").also {
+            it.id = "anchored"
+            RuleAnchors.setParentResId(it, "com.app:id/ad_container")
+        }
+        cm.getAppConfig(pkg)!!.addCustomRule(anchored)
+
+        val exported = manager.getLocalSubscription()
+        val item = exported.apps.single().rules.single { it.id == "anchored" }
+        assertEquals("com.app:id/ad_container", item.parentResId)
+
+        // 导出/导入信封（含备份）必须保留结构锚，否则分享出去的规则会退回全局匹配。
+        val restoredRule = Subscription.fromJson(exported.toJson())
+            .apps.single().rules.single { it.id == "anchored" }
+            .toCustomRule(CustomRule.SOURCE_PICKER)
+        assertEquals("com.app:id/ad_container", RuleAnchors.getParentResId(restoredRule))
+
+        val backupRule = SubscriptionRuleItem.fromJson(
+            exported.apps.single().rules.single { it.id == "anchored" }.toJson()
+        )
+        assertEquals("com.app:id/ad_container", backupRule.parentResId)
+        // 导出的本地规则信封必须带结构锚，导入后才能还原同样的收紧条件。
+        assertTrue(exported.toJson().toString().contains("parentResId"))
     }
 
     @Test fun userToggleAndDeletionRemainIndependentAcrossSourceReinstallAndRestart() {
@@ -494,29 +531,71 @@ class SubscriptionManagerTest {
         assertTrue(manager.setLocalRulesEnabled(!previous))
     }
 
-    @Test fun pickerRuleUpdateEditsLocalRuleAndRejectsRemoteOrDangerousClassEdits() {
+    @Test fun pickerRuleUpdateEditsLocalRuleAndRejectsRemoteNamespaceOrDangerousClassEdits() {
         assertTrue(manager.addSubscription(subscription(item("remote-r", "remote_id"))))
         val remoteRule = rules().single()
-        assertFalse(manager.updatePickerRule(pkg, remoteRule.id, "renamed", "changed", 0, "", 0))
+        assertFalse(manager.updatePickerRule(pkg, remoteRule.id, "renamed", "changed", 0, "ad_container", "", 0))
         assertEquals("remote_id", rules().single().targetValue)
+        assertEquals("", RuleAnchors.getParentResId(rules().single()))
 
         val localTextRule = CustomRule("广告", CustomRule.TYPE_TEXT, "领福利", CustomRule.ACTION_COLLAPSE)
         val localClassRule = CustomRule("横幅", CustomRule.TYPE_CLASS_NAME, "com.vendor.AdBannerView", CustomRule.ACTION_COLLAPSE)
+        val namespaceRule = CustomRule("命名空间规则", CustomRule.TYPE_TEXT, "命名空间目标", CustomRule.ACTION_COLLAPSE)
+            .also { it.ruleNamespace = "remote" }
         cm.getAppConfig(pkg)!!.addCustomRule(localTextRule)
         cm.getAppConfig(pkg)!!.addCustomRule(localClassRule)
+        cm.getAppConfig(pkg)!!.addCustomRule(namespaceRule)
         assertTrue(cm.saveSynchronously())
 
         assertTrue(manager.updatePickerRule(pkg, localTextRule.id, "折叠福利卡片", "领百元福利",
-            CustomRule.PARENT_DEPTH_AUTO_ITEM, "MainActivity", 12))
+            CustomRule.PARENT_DEPTH_AUTO_ITEM, " com.app:id/ad_container ", "MainActivity", 12))
         val updatedText = rules().first { it.id == localTextRule.id }
         assertEquals("折叠福利卡片", updatedText.name)
         assertEquals("领百元福利", updatedText.targetValue)
         assertEquals(CustomRule.PARENT_DEPTH_AUTO_ITEM, updatedText.parentDepth)
+        assertEquals("com.app:id/ad_container", RuleAnchors.getParentResId(updatedText))
         assertEquals("MainActivity", updatedText.activityFilter)
         assertEquals(12, updatedText.maxTextLength)
 
-        assertFalse(manager.updatePickerRule(pkg, localClassRule.id, "危险容器", "android.widget.FrameLayout", 0, "", 0))
+        // Clearing the optional anchor removes it, while an illegal anchor keeps the previous projection.
+        assertTrue(manager.updatePickerRule(pkg, localTextRule.id, "折叠福利卡片", "领百元福利",
+            CustomRule.PARENT_DEPTH_AUTO_ITEM, "", "MainActivity", 12))
+        assertEquals("", RuleAnchors.getParentResId(rules().first { it.id == localTextRule.id }))
+        assertFalse(manager.updatePickerRule(pkg, localTextRule.id, "折叠福利卡片", "领百元福利",
+            CustomRule.PARENT_DEPTH_AUTO_ITEM, "ad banner", "MainActivity", 12))
+        assertEquals("", RuleAnchors.getParentResId(rules().first { it.id == localTextRule.id }))
+        assertFalse(manager.updatePickerRule(pkg, localTextRule.id, "折叠福利卡片", "领百元福利",
+            CustomRule.PARENT_DEPTH_AUTO_ITEM, "a".repeat(129), "MainActivity", 12))
+        assertEquals("", RuleAnchors.getParentResId(rules().first { it.id == localTextRule.id }))
+        assertTrue(manager.updatePickerRule(pkg, localTextRule.id, "折叠福利卡片", "领百元福利",
+            CustomRule.PARENT_DEPTH_AUTO_ITEM, "a".repeat(128), "MainActivity", 12))
+        assertEquals("a".repeat(128), RuleAnchors.getParentResId(rules().first { it.id == localTextRule.id }))
+
+        assertFalse(manager.updatePickerRule(pkg, namespaceRule.id, "改名", "命名空间目标", 0, "", "", 0))
+        assertEquals("命名空间规则", rules().first { it.id == namespaceRule.id }.name)
+
+        assertFalse(manager.updatePickerRule(pkg, localClassRule.id, "危险容器", "android.widget.FrameLayout",
+            0, "", "", 0))
         assertEquals("com.vendor.AdBannerView", rules().first { it.id == localClassRule.id }.targetValue)
+    }
+
+    @Test fun repositoryPickerRuleUpdateFailureRollsBackParentResIdAndProjection() = kotlinx.coroutines.runBlocking {
+        val local = CustomRule("原始名称", CustomRule.TYPE_TEXT, "原始目标", CustomRule.ACTION_COLLAPSE)
+        cm.getAppConfig(pkg)!!.addCustomRule(local)
+        assertTrue(cm.saveSynchronously())
+        val repository = com.adhook.ui.data.ConsoleRepository(context)
+        val before = manager.exportBackupJson().toString()
+        val disk = diskSnapshot()
+        val blocked = File(context.filesDir, "adhook_config.json.tmp")
+        assertTrue(blocked.mkdir())
+        assertFalse(repository.updatePickerRule(pkg, local.id, "新名称", "新目标", 0, "ad_container", "", 0))
+        assertEquals("原始名称", rules().single().name)
+        assertEquals("", RuleAnchors.getParentResId(rules().single()))
+        assertEquals(before, manager.exportBackupJson().toString())
+        assertEquals(disk, diskSnapshot())
+        assertTrue(blocked.delete())
+        assertTrue(repository.updatePickerRule(pkg, local.id, "新名称", "新目标", 0, "ad_container", "", 0))
+        assertEquals("ad_container", RuleAnchors.getParentResId(rules().single()))
     }
 
     private val sourceFileNames = listOf("subscriptions.json", "subscription_overrides.json", "subscription_meta.json")

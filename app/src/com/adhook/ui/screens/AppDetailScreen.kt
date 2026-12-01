@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adhook.config.model.CustomRule
+import com.adhook.config.model.RuleAnchors
 import com.adhook.config.subscription.SubscriptionManager
 import com.adhook.ui.components.*
 import com.adhook.ui.data.*
@@ -41,7 +42,7 @@ fun AppDetailScreen(
     onInspector: (Boolean) -> Unit,
     onFeature: (String, Boolean) -> Unit,
     onRule: (String, Boolean) -> Unit,
-    onUpdateRule: (String, String, String, Int, String, Int) -> Unit,
+    onUpdateRule: (String, String, String, Int, String, String, Int) -> Unit,
     onDelete: (String) -> Unit
 ) {
     val config = snapshot.config
@@ -79,9 +80,9 @@ fun AppDetailScreen(
             rule = rule,
             hitCount = snapshot.stats?.hitCounts?.get(rule.id) ?: 0,
             onDismiss = { editingRule = null },
-            onSave = { name, targetValue, parentDepth, activityFilter, maxTextLength ->
+            onSave = { name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength ->
                 editingRule = null
-                onUpdateRule(rule.id, name, targetValue, parentDepth, activityFilter, maxTextLength)
+                onUpdateRule(rule.id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
             },
             onRequestDelete = { ruleToDelete = rule }
         )
@@ -376,7 +377,7 @@ private fun LazyListScope.ruleGroup(
 
 /**
  * 自定义规则详情与编辑对话框：
- * - 本地拾取规则支持编辑名称、匹配值、折叠层级、限定 Activity 与最大文本长度；
+ * - 本地拾取规则支持编辑名称、匹配值、折叠层级、父容器资源 ID、限定 Activity 与最大文本长度；
  * - 远程订阅规则只读展示完整匹配特征，避免破坏上游身份对账。
  */
 @Composable
@@ -384,7 +385,7 @@ private fun CustomRuleDetailDialog(
     rule: CustomRule,
     hitCount: Int,
     onDismiss: () -> Unit,
-    onSave: (String, String, Int, String, Int) -> Unit,
+    onSave: (String, String, Int, String, String, Int) -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val editable = (rule.source == null || rule.source == CustomRule.SOURCE_PICKER)
@@ -403,6 +404,7 @@ private fun CustomRuleDetailDialog(
     var customDepthText by remember(rule.id) {
         mutableStateOf(if (rule.parentDepth > 0) rule.parentDepth.toString() else "1")
     }
+    var parentResId by remember(rule.id) { mutableStateOf(RuleAnchors.getParentResId(rule)) }
     var activityFilter by remember(rule.id) { mutableStateOf(rule.activityFilter.orEmpty()) }
     var maxTextLengthText by remember(rule.id) {
         mutableStateOf(if (rule.maxTextLength > 0) rule.maxTextLength.toString() else "")
@@ -414,12 +416,16 @@ private fun CustomRuleDetailDialog(
         else -> CustomRule.PARENT_DEPTH_SELF
     }
     val parsedMaxLen = if (maxTextLengthText.isBlank()) 0 else maxTextLengthText.toIntOrNull()
+    val trimmedParentResId = parentResId.trim()
+    val invalidParentResId = trimmedParentResId.isNotEmpty()
+        && !SubscriptionManager.PICKER_PARENT_RES_ID_PATTERN.matches(trimmedParentResId)
     val dangerousClass = rule.type == CustomRule.TYPE_CLASS_NAME
         && targetValue.trim() in SubscriptionManager.DANGEROUS_GENERIC_CLASSES
     val valid = targetValue.trim().isNotEmpty()
         && targetValue.trim().length <= 2000
         && name.trim().length <= 200
         && activityFilter.trim().length <= 512
+        && !invalidParentResId
         && parsedDepth != null
         && parsedMaxLen != null && parsedMaxLen in 0..2000
         && !dangerousClass
@@ -492,6 +498,18 @@ private fun CustomRuleDetailDialog(
                         )
                     }
                     OutlinedTextField(
+                        value = parentResId,
+                        onValueChange = { parentResId = it.take(128) },
+                        label = { Text("父容器资源 ID（可选）") },
+                        placeholder = { Text("例如 ad_container 或 com.app:id/ad_container") },
+                        singleLine = true,
+                        isError = invalidParentResId,
+                        supportingText = if (invalidParentResId) {
+                            { Text("仅允许字母、数字及 _ . : / -，最长 128 字符") }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
                         value = activityFilter,
                         onValueChange = { activityFilter = it.take(512) },
                         label = { Text("限定 Activity（可选，逗号分隔）") },
@@ -531,6 +549,11 @@ private fun CustomRuleDetailDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = "父容器资源 ID：${RuleAnchors.getParentResId(rule).ifBlank { "不限制" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (!rule.activityFilter.isNullOrBlank()) {
                         Text(
                             text = "限定 Activity：${rule.activityFilter}",
@@ -562,6 +585,7 @@ private fun CustomRuleDetailDialog(
                             name,
                             targetValue,
                             parsedDepth ?: 0,
+                            parentResId,
                             activityFilter,
                             parsedMaxLen ?: 0
                         )

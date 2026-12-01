@@ -8,12 +8,12 @@
 | 生产包 | 测试类 |
 | :--- | :--- |
 | `com.adhook` | XposedServiceRegistryTest |
-| `com.adhook.config` | HookLaunchSnapshotTest、HookProviderCalibrationTest、HookRuntimeCacheTest、HookRuntimeCalibrationIntegrationTest、HookRuntimeContextInitTest、HookRuntimeSnapshotTest、RemoteConfigPublisherTest、RemotePublicationStateTest、RuntimeStatsReceiverTest |
-| `com.adhook.config.security` | BackupPolicyTest、CallerPolicyTest、ConfigCommitNotificationTest、ConfigImportSafetyTest、ConfigSecurityIntegrationTest、HostAuthorizationMinSdkTest、PluginBackupPolicyTest、RulePayloadPolicyTest、RuntimeStatsEnvelopeTest、RuntimeStatsMetadataTest、RuntimeStatsPacketTest、RuntimeStatsPolicyTest |
+| `com.adhook.config` | HookLaunchSnapshotTest、HookProviderCalibrationTest、HookRuntimeCacheTest、HookRuntimeCalibrationIntegrationTest、HookRuntimeContextInitTest、HookRuntimeSnapshotTest、PickerRulesJsonTest、PickerRulesProviderApiTest、RemoteConfigPublisherTest、RemotePublicationStateTest、RuntimeStatsReceiverTest |
+| `com.adhook.config.security` | BackupPolicyTest、CallerPolicyTest、ConfigCommitNotificationTest、ConfigImportSafetyTest、ConfigSecurityIntegrationTest、ConfigSnapshotPolicyTest、HostAuthorizationMinSdkTest、PluginBackupPolicyTest、RulePayloadPolicyTest、RuntimeStatsEnvelopeTest、RuntimeStatsMetadataTest、RuntimeStatsPacketTest、RuntimeStatsPolicyTest |
 | `com.adhook.config.subscription` | RuleReconcilerTest、SubscriptionBackupCodecTest、SubscriptionDownloaderTest、SubscriptionManagerTest |
 | `com.adhook.core` | ActivityUiCoordinatorTest、AdHookLogTest、FeatureGuardCallbackTest、FeatureGuardPolicyTest、FeatureGuardSingleSnapshotTest、HookDispatcherInstallRetryTest、HookPackagePolicyTest、HookRegistrationNativeTest、HookRegistrationTest、LatestStatsDeliveryTest、ObserverHookRegistryTest、PackerClassLoaderProbeTest、PluginBootstrapTest、RuleHitToastNotifierTest、ViewCollapserTest |
-| `com.adhook.engine` | CustomRuleEngineTest、CustomRuleTraversalTest、ObserverInstallRetryTest、ObserverReadinessTest、RuleCandidateIndexTest |
-| `com.adhook.inspector` | InspectorRuntimeGateTest |
+| `com.adhook.engine` | CustomRuleEngineTest、CustomRuleTraversalTest、ObserverInstallRetryTest、ObserverReadinessTest、ParentResIdAnchorTest、RuleCandidateIndexTest |
+| `com.adhook.inspector` | InspectorHitTesterTest、InspectorRuleDraftTest、InspectorRulePanelClientTest、InspectorRuntimeGateTest、InspectorSessionTest、InspectorTapGestureTest、InspectorTargetsTest |
 | `com.adhook.plugin` | InstalledPluginRoundTripTest、PluginArtifactPublisherTest、PluginDevProviderTest、PluginInstallerTest、PluginManifestTest、PluginMarketCacheTest、PluginMarketContractTest、PluginMarketTest、PluginRuntimeEndToEndTest、PluginRuntimeTableTest、PluginSignatureTest、PluginStoreTest、PluginTrustStoreTest、PluginZipTest |
 | `com.adhook.runtime` | HookBridgeNativeAdapterTest、HookHelpersTest |
 | `com.adhook.sdk` | PanglePublicContractTest、PublicWebViewMinSdkTest、SdkCallbackAccountingTest、SdkHookRegistryTest、SdkInfrastructureAccountingTest、SdkNetworkAccountingTest、SdkOwnershipTest、SdkRuntimeRegressionTest、SensorAdBlockerTest、WeakListenerCacheTest、WebViewHookRetryTest |

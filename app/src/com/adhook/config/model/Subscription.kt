@@ -19,7 +19,9 @@ data class SubscriptionRuleItem(
     val trimText: Boolean = true,
     val exactActivityFilter: Boolean = false,
     val exactResourceId: Boolean = false,
-    val createTime: Long = 0L
+    val createTime: Long = 0L,
+    /** 可选结构锚：限定命中节点必须位于该资源 ID 容器内；空串表示不限制。 */
+    val parentResId: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -37,6 +39,7 @@ data class SubscriptionRuleItem(
         put("exactActivityFilter", exactActivityFilter)
         put("exactResourceId", exactResourceId)
         put("createTime", createTime)
+        put("parentResId", parentResId)
     }
 
     fun toCustomRule(source: String): CustomRule = CustomRule(
@@ -52,6 +55,7 @@ data class SubscriptionRuleItem(
         it.isExactActivityFilter = exactActivityFilter
         it.isExactResourceId = exactResourceId
         it.createTime = createTime
+        RuleAnchors.setParentResId(it, parentResId)
     }
 
     companion object {
@@ -70,7 +74,8 @@ data class SubscriptionRuleItem(
             trimText = json.optBoolean("trimText", true),
             exactActivityFilter = json.optBoolean("exactActivityFilter", false),
             exactResourceId = json.optBoolean("exactResourceId", false),
-            createTime = json.optLong("createTime", 0L)
+            createTime = json.optLong("createTime", 0L),
+            parentResId = json.optString("parentResId", "")
         )
 
         fun fromCustomRule(rule: CustomRule): SubscriptionRuleItem = fromJson(rule.toJson())
