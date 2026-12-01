@@ -388,15 +388,7 @@ fun MainScreen(
                 },
                 actions = {
                     when (currentTab) {
-                        TAB_RULES -> {
-                            if (state.loading) HeaderLoadingSpinner()
-                            IconButton(onClick = exportLocalRules) {
-                                Icon(Icons.Default.FileUpload, "导出本地规则")
-                            }
-                            IconButton(onClick = importLocalRules) {
-                                Icon(Icons.Default.FileDownload, "导入本地规则")
-                            }
-                        }
+                        TAB_RULES -> if (state.loading) HeaderLoadingSpinner()
                         TAB_APPS -> if (state.loading) HeaderLoadingSpinner()
                         TAB_PLUGINS -> {
                             if (pluginState.loading || pluginState.busy || pluginState.marketDetailLoading) {

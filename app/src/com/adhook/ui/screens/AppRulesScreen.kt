@@ -320,6 +320,7 @@ fun AppListItemCard(
                 ) {
                     Text(
                         text = item.appName,
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
@@ -330,29 +331,40 @@ fun AppListItemCard(
                     )
                     if (item.pluginId != null) {
                         AdBadge(
-                            text = "插件 v${item.pluginVersion.orEmpty()}",
+                            text = "v${item.pluginVersion.orEmpty()}",
+                            modifier = Modifier.align(Alignment.CenterVertically),
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             textColor = MaterialTheme.colorScheme.primary
                         )
+                        AdBadge(
+                            text = "${item.enabledNative}/${item.totalNative}",
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            containerColor = if (item.enabledNative > 0) null else MaterialTheme.colorScheme.surfaceVariant,
+                            textColor = if (item.enabledNative > 0) null else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (item.customCount > 0) {
+                        AdBadge(
+                            text = "拾取 ${item.customCount}",
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            textColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     if (item.isInspectorOn) {
-                        AdBadge(text = "拾取开启")
+                        AdBadge(
+                            text = "拾取开启",
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(3.dp))
 
-                val subtitle = buildString {
-                    when {
-                        item.pluginId != null -> {
-                            append("插件「${item.pluginName ?: item.pluginId}」")
-                            append(" · 功能 ${item.enabledNative}/${item.totalNative}")
-                        }
-                        else -> append("通用联盟断源托管")
-                    }
-                    if (item.customCount > 0) {
-                        append(" · ${item.customCount} 条自定义")
-                    }
+                val subtitle = if (item.pluginId != null) {
+                    "插件「${item.pluginName ?: item.pluginId}」"
+                } else {
+                    "通用联盟断源托管"
                 }
                 Text(
                     text = subtitle,

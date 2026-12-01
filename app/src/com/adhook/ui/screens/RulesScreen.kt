@@ -11,8 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adhook.config.model.Subscription
@@ -355,6 +358,87 @@ fun RulesPage(
                 trailingText = "作用域内自动生效"
             )
             GlobalPolicyCard()
+        }
+
+        // 规则使用说明
+        item {
+            AdSectionHeader(title = "规则使用说明")
+            RuleGuideCard()
+        }
+    }
+}
+
+/**
+ * 规则使用说明卡片：简述拾取器规则的来源、作用、使用方式及与插件的能力边界。
+ */
+@Composable
+private fun RuleGuideCard() {
+    val leadStyle = SpanStyle(
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    val bodyStyle = MaterialTheme.typography.bodySmall
+    val bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    AdCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(leadStyle) { append("• 什么是规则：") }
+                    append("这里的规则指拾取器规则，除本机录入外，支持导入他人导出的 JSON 文件，也可直接通过网址添加远程订阅。")
+                },
+                style = bodyStyle,
+                color = bodyColor,
+                lineHeight = 20.sp
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(leadStyle) { append("• 规则的作用：") }
+                    },
+                    style = bodyStyle,
+                    color = bodyColor,
+                    lineHeight = 20.sp
+                )
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(leadStyle) { append("1. 自定义隐藏：") }
+                        append("由你自行定义广告或干扰项，页面中不想看到的内容都可以通过拾取器隐藏。")
+                    },
+                    modifier = Modifier.padding(start = 12.dp),
+                    style = bodyStyle,
+                    color = bodyColor,
+                    lineHeight = 20.sp
+                )
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(leadStyle) { append("2. 补充插件覆盖：") }
+                        append("作为插件的额外补充，用于处理插件尚未涵盖的广告或界面元素。")
+                    },
+                    modifier = Modifier.padding(start = 12.dp),
+                    style = bodyStyle,
+                    color = bodyColor,
+                    lineHeight = 20.sp
+                )
+            }
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(leadStyle) { append("• 如何使用拾取器：") }
+                    append("在「应用」页进入目标应用详情并开启拾取器，再打开对应 App 即可进行拾取操作。")
+                },
+                style = bodyStyle,
+                color = bodyColor,
+                lineHeight = 20.sp
+            )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(leadStyle) { append("• 更高阶的 Hook：") }
+                    append("拾取器规则侧重于界面元素隐藏；如需更深度的拦截或高阶 Hook 能力，请前往「插件」页安装并使用对应插件。")
+                },
+                style = bodyStyle,
+                color = bodyColor,
+                lineHeight = 20.sp
+            )
         }
     }
 }

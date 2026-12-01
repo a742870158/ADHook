@@ -231,26 +231,22 @@ fun AppDetailScreen(
                             )
                             val hits = snapshot.stats?.hitCounts?.get(feature.id)
                             val mount = snapshot.stats?.featureStates?.get(feature.id)
-                            val badge = featureBadge(
-                                enabled, hits, mount, feature.isImplemented,
-                                snapshot.stats?.processCount == 0
-                            )
-                            val neutral = !enabled || !feature.isImplemented || hits == null || hits == 0 || snapshot.stats?.processCount == 0
+                            val badge = featureBadge(enabled, hits, mount, feature.isImplemented)
                             AdSwitchRow(
                                 title = feature.name ?: feature.id,
                                 subtitle = feature.description,
                                 checked = enabled && feature.isImplemented,
                                 enabled = feature.isImplemented,
-                                badgeText = badge.text,
+                                badgeText = badge?.text,
                                 badgeContainerColor = when {
-                                    badge.error -> MaterialTheme.colorScheme.errorContainer
-                                    neutral -> MaterialTheme.colorScheme.surfaceVariant
-                                    else -> null
+                                    badge?.error == true -> MaterialTheme.colorScheme.errorContainer
+                                    badge?.active == true -> null
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
                                 },
                                 badgeTextColor = when {
-                                    badge.error -> MaterialTheme.colorScheme.error
-                                    neutral -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    else -> null
+                                    badge?.error == true -> MaterialTheme.colorScheme.error
+                                    badge?.active == true -> null
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 onCheckedChange = { onFeature(feature.id, it) }
                             )

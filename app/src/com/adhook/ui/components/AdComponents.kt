@@ -459,6 +459,7 @@ fun AdSwitchRow(
             ) {
                 Text(
                     text = title,
+                    modifier = Modifier.align(Alignment.CenterVertically),
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = FontWeight.Medium,
                         fontSize = 15.sp
@@ -471,6 +472,7 @@ fun AdSwitchRow(
                 if (!badgeText.isNullOrBlank()) {
                     AdBadge(
                         text = badgeText,
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         containerColor = badgeContainerColor,
                         textColor = badgeTextColor
                     )
