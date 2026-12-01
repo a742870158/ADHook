@@ -24,6 +24,7 @@ data class PluginUiState(
     val market: MarketSnapshot = MarketSnapshot(),
     val publicationState: PluginArtifactPublisher.State? = null,
     val developerMode: Boolean = false,
+    val adbInstallEnabled: Boolean = false,
     val loading: Boolean = true,
     /** Market refresh is running; other source/install actions stay disabled meanwhile. */
     val refreshing: Boolean = false,
@@ -61,6 +62,7 @@ class PluginViewModel(
     private var detailJob: Job? = null
     private var marketDetailJob: Job? = null
     private var publicationObserveJob: Job? = null
+    private var storeObserveJob: Job? = null
     private var generation = 0L
     private var pendingFile: File? = null
     private var pendingMarket: MarketEntryUi? = null
@@ -68,6 +70,7 @@ class PluginViewModel(
     init {
         refreshAll()
         observePublicationState()
+        observeStoreChanges()
     }
 
     private fun observePublicationState() {
@@ -75,6 +78,18 @@ class PluginViewModel(
         publicationObserveJob = scope.launch {
             repository.observePublicationState().collect { publication ->
                 update { it.copy(publicationState = publication) }
+            }
+        }
+    }
+
+    private fun observeStoreChanges() {
+        storeObserveJob?.cancel()
+        storeObserveJob = scope.launch {
+            repository.observeStoreChanges().collect {
+                if (!mutableState.value.busy) {
+                    update { it.copy(catalogRevision = it.catalogRevision + 1) }
+                    refreshAll()
+                }
             }
         }
     }
@@ -92,6 +107,7 @@ class PluginViewModel(
                 val market = repository.market(forceRefresh = false)
                 val publication = repository.publicationState()
                 val developerMode = repository.isDeveloperMode()
+                val adbInstallEnabled = repository.isAdbInstallEnabled()
                 if (request == generation) {
                     update { current ->
                         val refreshedMarketDetail = current.marketDetail?.let { opened ->
@@ -107,6 +123,7 @@ class PluginViewModel(
                             market = market,
                             publicationState = publication,
                             developerMode = developerMode,
+                            adbInstallEnabled = adbInstallEnabled,
                             marketDetail = refreshedMarketDetail
                         )
                     }
@@ -426,18 +443,41 @@ class PluginViewModel(
 
     fun setDeveloperMode(enabled: Boolean) = action {
         if (repository.setDeveloperMode(enabled)) {
+            val adbEnabled = if (enabled) repository.isAdbInstallEnabled() else false
             update {
                 it.copy(
                     developerMode = enabled,
+                    adbInstallEnabled = adbEnabled,
                     message = if (enabled) {
                         "开发者模式已开启：允许导入本地未签名插件；市场安装始终要求签名"
                     } else {
-                        "开发者模式已关闭"
+                        "开发者模式已关闭（允许 ADB 推包安装已同步关闭）"
                     }
                 )
             }
         } else {
             update { it.copy(error = "开发者模式设置保存失败，请重试") }
+        }
+    }
+
+    fun setAdbInstallEnabled(enabled: Boolean) = action {
+        if (enabled && !repository.isDeveloperMode()) {
+            update { it.copy(adbInstallEnabled = false, error = "请先开启开发者模式") }
+            return@action
+        }
+        if (repository.setAdbInstallEnabled(enabled)) {
+            update {
+                it.copy(
+                    adbInstallEnabled = enabled,
+                    message = if (enabled) {
+                        "已允许 ADB 推包安装：仅限更新已安装且同一签名的插件"
+                    } else {
+                        "已关闭允许 ADB 推包安装"
+                    }
+                )
+            }
+        } else {
+            update { it.copy(error = "ADB 推包安装设置保存失败，请重试") }
         }
     }
 
@@ -483,6 +523,7 @@ class PluginViewModel(
         detailJob?.cancel()
         marketDetailJob?.cancel()
         publicationObserveJob?.cancel()
+        storeObserveJob?.cancel()
         super.onCleared()
     }
 }

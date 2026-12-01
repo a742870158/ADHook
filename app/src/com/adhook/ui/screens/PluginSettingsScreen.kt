@@ -25,10 +25,12 @@ import com.adhook.ui.data.*
 fun PluginSettingsScreen(
     modifier: Modifier = Modifier,
     developerMode: Boolean,
+    adbInstallEnabled: Boolean,
     busy: Boolean,
     refreshing: Boolean,
     sources: List<MarketSourceUi>,
     onSetDeveloperMode: (Boolean) -> Unit,
+    onSetAdbInstallEnabled: (Boolean) -> Unit,
     onAddSource: (String, String) -> Unit,
     onRemoveSource: (Long) -> Unit,
     onSetSourceEnabled: (Long, Boolean) -> Unit,
@@ -78,7 +80,7 @@ fun PluginSettingsScreen(
             AdCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 AdSwitchRow(
                     title = "开发者模式",
-                    subtitle = "仅允许导入本地未签名插件；市场安装始终要求签名。",
+                    subtitle = "允许导入本地未签名插件，并解锁本地调试选项；市场安装始终要求签名。",
                     checked = developerMode,
                     onCheckedChange = onSetDeveloperMode,
                     enabled = !busy
@@ -90,6 +92,25 @@ fun PluginSettingsScreen(
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
                     )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    AdSwitchRow(
+                        title = "允许 ADB 推包安装",
+                        subtitle = "仅允许通过 ADB 更新已安装且同一签名的插件（支持同版本号覆盖）；首次安装仍须手动导入。",
+                        checked = adbInstallEnabled,
+                        onCheckedChange = onSetAdbInstallEnabled,
+                        enabled = !busy
+                    )
+                    if (adbInstallEnabled) {
+                        Text(
+                            "已开启：仅接受 ADB Shell / Root 调用，拒绝未安装插件、未签名包及不同签名更新。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                        )
+                    }
                 }
             }
         }

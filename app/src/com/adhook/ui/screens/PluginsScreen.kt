@@ -152,10 +152,12 @@ fun PluginsPage(
                 showSettings -> PluginSettingsScreen(
                     modifier = Modifier.weight(1f),
                     developerMode = state.developerMode,
+                    adbInstallEnabled = state.adbInstallEnabled,
                     busy = state.busy,
                     refreshing = state.refreshing,
                     sources = state.sources,
                     onSetDeveloperMode = viewModel::setDeveloperMode,
+                    onSetAdbInstallEnabled = viewModel::setAdbInstallEnabled,
                     onAddSource = viewModel::addSource,
                     onRemoveSource = viewModel::removeSource,
                     onSetSourceEnabled = viewModel::setSourceEnabled,
@@ -261,6 +263,7 @@ fun PluginsPage(
 internal fun pluginSourceLabel(plugin: PluginInstallUi, sources: List<MarketSourceUi>): String = when {
     plugin.sourceId.isBlank() -> "未知来源"
     plugin.sourceId == "local" -> "本地导入"
+    plugin.sourceId == "adb" -> "ADB 推包更新"
     else -> sources.firstOrNull { it.id.toString() == plugin.sourceId }?.name
         ?: "市场来源 ${plugin.sourceId}"
 }

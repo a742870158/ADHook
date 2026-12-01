@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 public final class PluginInstaller {
 
     private static final Pattern VERSION_DIRECTORY = Pattern.compile("^[0-9]{1,10}$");
+    private static final Object INSTALL_LOCK = new Object();
 
     private final Context context;
     private final int baseVersionCode;
@@ -88,6 +89,51 @@ public final class PluginInstaller {
     }
 
     /**
+     * Preflight for unattended ADB push-update: only already-installed plugins with a verified,
+     * pinned, identical publisher signature may be updated. Same-versionCode overwrites are
+     * permitted here so local code edits do not require bumping versionCode on every iteration.
+     */
+    public PluginPreflight preflightAdbUpdate(File zipFile) {
+        if (zipFile == null || !zipFile.isFile()) {
+            return PluginPreflight.rejection(null, "", null, InstallError.INVALID_ZIP);
+        }
+        if (zipFile.length() <= 0L || zipFile.length() > PluginConstants.MAX_ZIP_BYTES) {
+            return PluginPreflight.rejection(null, "", null, InstallError.INVALID_ZIP);
+        }
+        String zipSha;
+        PluginPackage pkg;
+        try {
+            zipSha = PluginFiles.sha256Hex(zipFile);
+            pkg = PluginZip.read(zipFile);
+        } catch (PluginValidationException rejection) {
+            return PluginPreflight.rejection(null, "", null,
+                    mapValidationError(rejection), rejection.getMessage());
+        } catch (IOException failure) {
+            return PluginPreflight.rejection(null, "", null, InstallError.STORAGE_FAILURE,
+                    "无法读取插件包文件");
+        }
+        return evaluateAdbUpdate(pkg, zipSha);
+    }
+
+    /**
+     * Re-validates the archive and atomically updates an already-installed plugin over ADB.
+     * Never installs a new plugin, never accepts unsigned packages, and never pins a new publisher.
+     */
+    public InstallError installAdbUpdate(PluginPreflight preflight, File zipFile, String sourceId) {
+        if (preflight == null || zipFile == null || !zipFile.isFile()) return InstallError.INVALID_ZIP;
+        if (!preflight.isOk()) return preflight.blockingError();
+        synchronized (INSTALL_LOCK) {
+            PluginPreflight fresh = preflightAdbUpdate(zipFile);
+            if (!fresh.isOk()) return fresh.blockingError();
+            if (!fresh.zipSha256.equals(preflight.zipSha256)) {
+                return InstallError.INVALID_ZIP;
+            }
+            if (fresh.alreadyInstalled) return InstallError.OK;
+            return commitVerifiedPackage(fresh, zipFile, true, false, sourceId);
+        }
+    }
+
+    /**
      * Re-validates the archive and installs atomically. {@code trustPublisher} is required only
      * for a signed first-use publisher; unsigned packages require {@code allowUnsigned}.
      */
@@ -96,26 +142,35 @@ public final class PluginInstaller {
         if (preflight == null || zipFile == null || !zipFile.isFile()) return InstallError.INVALID_ZIP;
         if (!preflight.isOk()) return preflight.blockingError();
 
-        PluginPreflight fresh = preflight(null, zipFile, allowUnsigned);
-        if (!fresh.isOk()) return fresh.blockingError();
-        if (!fresh.zipSha256.equals(preflight.zipSha256)) {
-            return InstallError.INVALID_ZIP; // archive changed between preflight and install
-        }
-        if (fresh.alreadyInstalled) return InstallError.OK;
+        synchronized (INSTALL_LOCK) {
+            PluginPreflight fresh = preflight(null, zipFile, allowUnsigned);
+            if (!fresh.isOk()) return fresh.blockingError();
+            if (!fresh.zipSha256.equals(preflight.zipSha256)) {
+                return InstallError.INVALID_ZIP; // archive changed between preflight and install
+            }
+            if (fresh.alreadyInstalled) return InstallError.OK;
 
+            PluginManifest manifest = fresh.manifest;
+            boolean signed = manifest.isSigned();
+            if (signed) {
+                if (fresh.trust != null && fresh.trust.state == PluginTrustStore.TrustCheck.State.KEY_CHANGED) {
+                    return InstallError.PUBLISHER_CHANGED;
+                }
+                if ((fresh.trust == null || fresh.trust.isFirstUse()) && !trustPublisher) {
+                    return InstallError.UNTRUSTED_PUBLISHER;
+                }
+            } else if (!allowUnsigned) {
+                return InstallError.UNSIGNED;
+            }
+            boolean pinFirstUse = signed && (fresh.trust == null || fresh.trust.isFirstUse());
+            return commitVerifiedPackage(fresh, zipFile, signed, pinFirstUse, sourceId);
+        }
+    }
+
+    private InstallError commitVerifiedPackage(PluginPreflight fresh, File zipFile,
+                                               boolean requireSignature, boolean pinFirstUse,
+                                               String sourceId) {
         PluginManifest manifest = fresh.manifest;
-        boolean signed = manifest.isSigned();
-        if (signed) {
-            if (fresh.trust != null && fresh.trust.state == PluginTrustStore.TrustCheck.State.KEY_CHANGED) {
-                return InstallError.PUBLISHER_CHANGED;
-            }
-            if ((fresh.trust == null || fresh.trust.isFirstUse()) && !trustPublisher) {
-                return InstallError.UNTRUSTED_PUBLISHER;
-            }
-        } else if (!allowUnsigned) {
-            return InstallError.UNSIGNED;
-        }
-
         PluginPackage pkg;
         String actualZipSha;
         try {
@@ -127,7 +182,7 @@ public final class PluginInstaller {
             return InstallError.STORAGE_FAILURE;
         }
         if (!actualZipSha.equals(fresh.zipSha256)) return InstallError.INVALID_ZIP;
-        if (signed && !PluginSignature.verify(pkg)) return InstallError.BAD_SIGNATURE;
+        if (requireSignature && !PluginSignature.verify(pkg)) return InstallError.BAD_SIGNATURE;
 
         File pluginDir = new File(pluginsDirectory, manifest.getId());
         if (!PluginFiles.ensureDirectory(pluginDir)) return InstallError.STORAGE_FAILURE;
@@ -155,7 +210,6 @@ public final class PluginInstaller {
             }
             promoted = true;
 
-            boolean pinFirstUse = signed && (fresh.trust == null || fresh.trust.isFirstUse());
             if (pinFirstUse) {
                 if (!trustStore.pin(manifest, true)) {
                     rollbackInstall(target, replaced, hadExistingDirectory, false);
@@ -190,14 +244,18 @@ public final class PluginInstaller {
     /** Removes the catalogue entry, then the plugin directory. Publisher pins are kept. */
     public boolean uninstall(String pluginId) {
         if (!PluginConstants.isValidPluginId(pluginId)) return false;
-        InstalledPlugin existing = store.find(pluginId);
-        if (existing != null && !store.remove(pluginId)) return false;
-        return deleteInstalledFiles(context, pluginId);
+        synchronized (INSTALL_LOCK) {
+            InstalledPlugin existing = store.find(pluginId);
+            if (existing != null && !store.remove(pluginId)) return false;
+            return deleteInstalledFiles(context, pluginId);
+        }
     }
 
     /** Explicit UI action: forget the pinned publisher for an uninstalled/removed plugin. */
     public boolean forgetPublisher(String pluginId) {
-        return trustStore.revoke(pluginId);
+        synchronized (INSTALL_LOCK) {
+            return trustStore.revoke(pluginId);
+        }
     }
 
     public PluginStore getStore() { return store; }
@@ -212,6 +270,65 @@ public final class PluginInstaller {
         File pluginDirectory = new File(new File(context.getFilesDir(), "plugins"), pluginId);
         if (!pluginDirectory.exists()) return true;
         return PluginFiles.deleteRecursively(pluginDirectory);
+    }
+
+    private PluginPreflight evaluateAdbUpdate(PluginPackage pkg, String zipSha) {
+        PluginManifest manifest = pkg.manifest;
+        PluginTrustStore.TrustCheck trust = trustStore.check(manifest);
+        if (manifest.getAbi() != PluginConstants.PLUGIN_ABI) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.ABI_MISMATCH);
+        }
+        if (manifest.getMinBaseVersionCode() > baseVersionCode) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.BASE_TOO_OLD);
+        }
+        boolean signaturePresent = pkg.signatureBytes != null && pkg.signatureBytes.length > 0;
+        if (!manifest.isSigned() || !signaturePresent) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.UNSIGNED);
+        }
+        if (!PluginSignature.verify(pkg)) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.BAD_SIGNATURE);
+        }
+        if (!store.isHealthy() || !trustStore.isHealthy()) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.STORE_UNHEALTHY);
+        }
+        InstalledPlugin existing = store.find(manifest.getId());
+        if (existing == null || !hasInstalledDex(existing)) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.NOT_INSTALLED);
+        }
+        if (existing.getPublisherKeyId().isEmpty() || existing.getPublisherFingerprint().isEmpty()) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.INSTALLED_UNSIGNED);
+        }
+        String incomingKeyId = manifest.getPublisherKeyId();
+        String incomingFingerprint = PluginSignature.fingerprint(manifest.publisherPublicKeyDer());
+        if (incomingKeyId.isEmpty() || incomingFingerprint.isEmpty()
+                || !incomingKeyId.equals(existing.getPublisherKeyId())
+                || !incomingFingerprint.equals(existing.getPublisherFingerprint())) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.PUBLISHER_CHANGED);
+        }
+        if (trust.isKeyChanged()) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.PUBLISHER_CHANGED);
+        }
+        if (!trust.isTrusted()) {
+            return PluginPreflight.rejection(manifest, zipSha, trust, InstallError.UNTRUSTED_PUBLISHER);
+        }
+        int installedVersionCode = existing.getVersionCode();
+        if (manifest.getVersionCode() < installedVersionCode) {
+            return new PluginPreflight(manifest, zipSha, trust, null, InstallError.DOWNGRADE,
+                    false, installedVersionCode);
+        }
+        InstallError conflict = findConflict(manifest);
+        boolean identical = conflict == null
+                && manifest.getVersionCode() == installedVersionCode
+                && zipSha.equals(existing.getZipSha256());
+        return new PluginPreflight(manifest, zipSha, trust, conflict, null, identical, installedVersionCode);
+    }
+
+    private boolean hasInstalledDex(InstalledPlugin plugin) {
+        if (plugin == null) return false;
+        File versionDirectory = new File(new File(pluginsDirectory, plugin.getId()),
+                Integer.toString(plugin.getVersionCode()));
+        File dex = new File(versionDirectory, PluginZip.DEX_ENTRY);
+        return dex.isFile() && dex.length() > 0L;
     }
 
     private PluginPreflight evaluate(PluginPackage pkg, String zipSha, boolean allowUnsigned) {

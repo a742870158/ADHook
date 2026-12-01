@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Installed plugin catalogue ({@code files/plugins/installed.json}).
@@ -27,6 +28,8 @@ public class PluginStore {
     private static final String BACKUP_SUFFIX = ".bak";
     private static final int SCHEMA_VERSION = 1;
     private static final int MAX_STORE_BYTES = 8 * 1024 * 1024;
+    private static final CopyOnWriteArrayList<Runnable> CHANGE_LISTENERS =
+            new CopyOnWriteArrayList<>();
 
     private static volatile PluginStore instance;
 
@@ -65,6 +68,24 @@ public class PluginStore {
         }
     }
 
+    public static void addChangeListener(Runnable listener) {
+        if (listener != null) CHANGE_LISTENERS.addIfAbsent(listener);
+    }
+
+    public static void removeChangeListener(Runnable listener) {
+        if (listener != null) CHANGE_LISTENERS.remove(listener);
+    }
+
+    private static void notifyChanged() {
+        for (Runnable listener : CHANGE_LISTENERS) {
+            try {
+                listener.run();
+            } catch (Throwable ignored) {
+                // Observer failure must never break catalogue commits.
+            }
+        }
+    }
+
     /** Detached snapshot; callers may not mutate store state through the returned list. */
     public synchronized List<InstalledPlugin> list() {
         return new ArrayList<>(plugins);
@@ -75,29 +96,43 @@ public class PluginStore {
         return index >= 0 ? plugins.get(index) : null;
     }
 
-    public synchronized boolean upsert(InstalledPlugin plugin) {
-        if (!healthy || plugin == null) return false;
-        int index = indexOf(plugin.getId());
-        if (index < 0 && plugins.size() >= PluginConstants.MAX_PLUGINS) return false;
-        List<InstalledPlugin> snapshot = new ArrayList<>(plugins);
-        if (index >= 0) plugins.set(index, plugin);
-        else plugins.add(plugin);
-        if (save()) return true;
-        plugins.clear();
-        plugins.addAll(snapshot);
-        return false;
+    public boolean upsert(InstalledPlugin plugin) {
+        boolean saved;
+        synchronized (this) {
+            if (!healthy || plugin == null) return false;
+            int index = indexOf(plugin.getId());
+            if (index < 0 && plugins.size() >= PluginConstants.MAX_PLUGINS) return false;
+            List<InstalledPlugin> snapshot = new ArrayList<>(plugins);
+            if (index >= 0) plugins.set(index, plugin);
+            else plugins.add(plugin);
+            saved = save();
+            if (!saved) {
+                plugins.clear();
+                plugins.addAll(snapshot);
+                return false;
+            }
+        }
+        notifyChanged();
+        return true;
     }
 
-    public synchronized boolean remove(String pluginId) {
-        if (!healthy || pluginId == null) return false;
-        int index = indexOf(pluginId);
-        if (index < 0) return false;
-        List<InstalledPlugin> snapshot = new ArrayList<>(plugins);
-        plugins.remove(index);
-        if (save()) return true;
-        plugins.clear();
-        plugins.addAll(snapshot);
-        return false;
+    public boolean remove(String pluginId) {
+        boolean saved;
+        synchronized (this) {
+            if (!healthy || pluginId == null) return false;
+            int index = indexOf(pluginId);
+            if (index < 0) return false;
+            List<InstalledPlugin> snapshot = new ArrayList<>(plugins);
+            plugins.remove(index);
+            saved = save();
+            if (!saved) {
+                plugins.clear();
+                plugins.addAll(snapshot);
+                return false;
+            }
+        }
+        notifyChanged();
+        return true;
     }
 
     public synchronized boolean isHealthy() { return healthy; }
@@ -112,52 +147,62 @@ public class PluginStore {
      * Explicit user recovery: restores {@code installed.json} from a valid {@code installed.json.bak}
      * without deleting any preserved {@code .corrupt} forensic copy.
      */
-    public synchronized boolean restoreFromBackup() {
-        if (!backup.isFile()) return false;
-        try {
-            List<InstalledPlugin> parsed = parseCatalogue(PluginFiles.readText(backup, MAX_STORE_BYTES));
-            List<InstalledPlugin> previous = new ArrayList<>(plugins);
-            boolean wasHealthy = healthy;
-            String previousWarning = loadWarning;
-            plugins.clear();
-            plugins.addAll(parsed);
-            healthy = true;
-            loadWarning = null;
-            if (save()) return true;
-            plugins.clear();
-            plugins.addAll(previous);
-            healthy = wasHealthy;
-            loadWarning = previousWarning;
-            return false;
-        } catch (Exception invalidBackup) {
-            return false;
+    public boolean restoreFromBackup() {
+        synchronized (this) {
+            if (!backup.isFile()) return false;
+            try {
+                List<InstalledPlugin> parsed = parseCatalogue(PluginFiles.readText(backup, MAX_STORE_BYTES));
+                List<InstalledPlugin> previous = new ArrayList<>(plugins);
+                boolean wasHealthy = healthy;
+                String previousWarning = loadWarning;
+                plugins.clear();
+                plugins.addAll(parsed);
+                healthy = true;
+                loadWarning = null;
+                if (!save()) {
+                    plugins.clear();
+                    plugins.addAll(previous);
+                    healthy = wasHealthy;
+                    loadWarning = previousWarning;
+                    return false;
+                }
+            } catch (Exception invalidBackup) {
+                return false;
+            }
         }
+        notifyChanged();
+        return true;
     }
 
     /**
      * Explicit user recovery: resets an unhealthy catalogue to empty while preserving any existing
      * {@code installed.json.bak} as a {@code .corrupt} sibling so no recovery data is silently lost.
      */
-    public synchronized boolean resetUnhealthy() {
-        if (healthy) return true;
-        if (backup.isFile()) {
-            try {
-                File preservedBak = PluginFiles.uniqueSibling(backup, ".corrupt");
-                java.nio.file.Files.move(backup.toPath(), preservedBak.toPath());
-            } catch (Exception failure) {
+    public boolean resetUnhealthy() {
+        synchronized (this) {
+            if (healthy) return true;
+            if (backup.isFile()) {
+                try {
+                    File preservedBak = PluginFiles.uniqueSibling(backup, ".corrupt");
+                    java.nio.file.Files.move(backup.toPath(), preservedBak.toPath());
+                } catch (Exception failure) {
+                    return false;
+                }
+            }
+            List<InstalledPlugin> previous = new ArrayList<>(plugins);
+            String previousWarning = loadWarning;
+            plugins.clear();
+            healthy = true;
+            loadWarning = null;
+            if (!save()) {
+                plugins.addAll(previous);
+                healthy = false;
+                loadWarning = previousWarning;
                 return false;
             }
         }
-        List<InstalledPlugin> previous = new ArrayList<>(plugins);
-        String previousWarning = loadWarning;
-        plugins.clear();
-        healthy = true;
-        loadWarning = null;
-        if (save()) return true;
-        plugins.addAll(previous);
-        healthy = false;
-        loadWarning = previousWarning;
-        return false;
+        notifyChanged();
+        return true;
     }
 
     /** Test-only hook so suites do not share a cached store across temporary file directories. */

@@ -7,6 +7,7 @@ import com.adhook.plugin.InstallError
 import com.adhook.plugin.InstalledPlugin
 import com.adhook.plugin.PluginArtifactPublisher
 import com.adhook.plugin.PluginConstants
+import com.adhook.plugin.PluginDeveloperSettings
 import com.adhook.plugin.PluginFeature
 import com.adhook.plugin.PluginInstaller
 import com.adhook.plugin.PluginManifest
@@ -172,6 +173,9 @@ fun InstallError.userMessage(): String = when (this) {
     InstallError.STORAGE_FAILURE -> "本地存储写入失败，请检查可用空间后重试"
     InstallError.STORE_UNHEALTHY -> "插件安装记录异常，已暂停写入，请恢复安装记录后重试"
     InstallError.LIMIT_EXCEEDED -> "插件数量超过上限"
+    InstallError.ADB_INSTALL_DISABLED -> "未开启允许 ADB 推包安装"
+    InstallError.NOT_INSTALLED -> "该插件尚未安装；首次安装必须在手机端手动导入确认"
+    InstallError.INSTALLED_UNSIGNED -> "已安装的插件无签名记录，无法校验同一签名"
     InstallError.MARKET_INDEX_INVALID -> "市场索引无效或包含非法条目"
     InstallError.MARKET_RELEASE_MISSING -> "市场条目缺少发布信息"
     InstallError.MARKET_HASH_MISMATCH -> "下载的插件包与该发布版本摘要不一致"
@@ -314,6 +318,12 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
         PluginArtifactPublisher.addStateListener(listener)
         trySend(PluginArtifactPublisher.getState())
         awaitClose { PluginArtifactPublisher.removeStateListener(listener) }
+    }.conflate()
+
+    fun observeStoreChanges(): Flow<Unit> = callbackFlow {
+        val listener = Runnable { trySend(Unit) }
+        PluginStore.addChangeListener(listener)
+        awaitClose { PluginStore.removeChangeListener(listener) }
     }.conflate()
 
     // ----- market sources ----------------------------------------------------
@@ -717,14 +727,22 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
 
     // ----- developer mode ----------------------------------------------------
 
-    /** Only controls local unsigned zip import; market installs are never unsigned. */
+    /** Controls local unsigned zip import and gates the ADB update sub-switch; market installs are never unsigned. */
     suspend fun isDeveloperMode(): Boolean = withContext(io) { developerModeEnabled() }
 
     suspend fun setDeveloperMode(enabled: Boolean): Boolean = withContext(io) {
         writes.withLock {
-            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putBoolean(KEY_DEVELOPER_MODE, enabled)
-                .commit()
+            PluginDeveloperSettings.setDeveloperMode(appContext, enabled)
+        }
+    }
+
+    suspend fun isAdbInstallEnabled(): Boolean = withContext(io) {
+        PluginDeveloperSettings.isAdbInstallEnabled(appContext)
+    }
+
+    suspend fun setAdbInstallEnabled(enabled: Boolean): Boolean = withContext(io) {
+        writes.withLock {
+            PluginDeveloperSettings.setAdbInstallEnabled(appContext, enabled)
         }
     }
 
@@ -946,8 +964,7 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
     }
 
     private fun developerModeEnabled(): Boolean =
-        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_DEVELOPER_MODE, false)
+        PluginDeveloperSettings.isDeveloperMode(appContext)
 
     private fun nextSourceId(): Long {
         val used = sourceStore.list().map { it.id }.toHashSet()
@@ -1036,9 +1053,4 @@ class PluginRepository(context: Context, private val io: CoroutineDispatcher = D
 
     private fun installFailure(error: InstallError, message: String? = null): Result<Nothing> =
         failureOf(error.name, message?.takeIf { it.isNotBlank() } ?: error.userMessage())
-
-    private companion object {
-        const val PREFS = "adhook_plugin_dev"
-        const val KEY_DEVELOPER_MODE = "developer_mode"
-    }
 }

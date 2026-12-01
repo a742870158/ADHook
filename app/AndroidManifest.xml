@@ -25,6 +25,13 @@
             android:exported="true"
             android:multiprocess="false" />
 
+        <!-- 开发者模式受控 ADB 插件推包更新入口（仅限 SHELL/ROOT UID 且需显式开启开关） -->
+        <provider
+            android:name="com.adhook.plugin.PluginDevProvider"
+            android:authorities="com.adhook.plugin.dev"
+            android:exported="true"
+            android:multiprocess="false" />
+
         <!-- 无包可见性宿主的运行时统计上报兜底 Receiver（PendingIntent 调用方鉴权） -->
         <receiver
             android:name="com.adhook.config.RuntimeStatsReceiver"

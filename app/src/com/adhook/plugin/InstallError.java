@@ -20,6 +20,12 @@ public enum InstallError {
     STORAGE_FAILURE,
     STORE_UNHEALTHY,
     LIMIT_EXCEEDED,
+    /** Developer mode or the ADB push-install sub-switch is turned off. */
+    ADB_INSTALL_DISABLED,
+    /** ADB update target is not currently installed (first install must be manual in UI). */
+    NOT_INSTALLED,
+    /** Installed plugin has no publisher key identity, so same-signature verification cannot pass. */
+    INSTALLED_UNSIGNED,
 
     /** Market index/release metadata is missing or unusable. */
     MARKET_INDEX_INVALID,

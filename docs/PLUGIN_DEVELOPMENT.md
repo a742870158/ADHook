@@ -166,9 +166,23 @@ python -B -m unittest discover -s tools/tests -p 'test_plugin_package.py' -v
 
 把 zip 上传为 Release 资产后，用 `index --zip-url-base https://github.com/<owner>/<repo>/releases/download/<tag>` 生成索引，`zipUrl` 为绝对 URL；`index.json` 可托管在 Pages 或任意静态站点。发布后不要删除/替换同名资产（客户端以索引 sha256 校验，替换会导致旧客户端校验失败）。
 
-**本地开发**
+**本地开发与 ADB 推包热更新**
 
-未签名包只用于本机开发者模式；远端市场/索引不得收录未签名包。
+- 未签名包只用于本机开发者模式手动导入；远端市场/索引与 ADB 更新通道均不接受未签名包。
+- 本地迭代调试已安装插件时，可在插件设置开启「开发者模式」及其子开关「允许 ADB 推包安装」：
+  1. **首次安装必须在手机端手动导入签名包并确认发布者信任**（未安装过的插件通过 ADB 推包会直接返回 `NOT_INSTALLED` 拒绝）。
+  2. 后续修改代码后使用**同一开发私钥**执行 `build --sign`（无需每次递增 `versionCode`，ADB 更新通道允许同签名同 `versionCode` 覆盖），通过 ADB 推送并更新（调用前须按协作规则获当次设备操作授权）：
+
+```bash
+# 查询当前开发者开关与服务状态（仅 SHELL/ROOT UID 可调用）
+adb shell content call --uri content://com.adhook.plugin.dev --method status
+
+# 推送签名 zip 到临时目录并流式写入受控暂存管线完成同签名更新
+adb push dist/<id>-<version>.zip /data/local/tmp/adhook-plugin.zip
+adb shell "content write --uri content://com.adhook.plugin.dev/staging < /data/local/tmp/adhook-plugin.zip && rm -f /data/local/tmp/adhook-plugin.zip && content call --uri content://com.adhook.plugin.dev --method updatePlugin"
+```
+
+  3. `updatePlugin` 返回 `ok=true, code=OK`（及 `published=true/false` 远端载荷同步状态）后，已运行的目标宿主仍需强退重开才会加载新 dex；原有已开启的插件功能开关保留在 `AppConfig` 中不受影响，新增功能开关仍默认关闭。
 
 ## 9. 外部开发者与 SDK
 

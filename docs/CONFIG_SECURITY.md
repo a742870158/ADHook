@@ -89,6 +89,7 @@ ADHook 使用[有界订阅下载器](<../app/src/com/adhook/config/subscription/
 - 市场来源身份是数值 id，URL 不是身份别名；同一 URL 返回不同发布者必须保留歧义并提示。来源列表与逐条启停独立于插件安装记录。
 - 插件签名使用 ECDSA P-256/SHA-256；首次安装展示完整发布者指纹并由用户确认，之后按插件 id 钉扎 keyId/指纹。key 变化阻断更新；未签名包仅在开发者模式显式放行，市场安装永不 unsigned。
 - 信任钉扎是私有安全状态：不进备份、不导入、不由 AppConfig 存在或插件列表推导。卸载保留用户配置与规则；“遗忘发布者”必须由用户显式操作。
+- 开发者选项（`adhook_plugin_dev` 中的 `developer_mode` 与子开关 `adb_install_enabled`）同样是本机私有状态，不进备份、不随恢复开启；关闭开发者模式时原子重置 `adb_install_enabled=false`。受控入口 `PluginDevProvider`（`content://com.adhook.plugin.dev`）首行校验 `Binder.getCallingUid()` 仅允许 `SHELL_UID (2000)` 与 `ROOT_UID (0)`，普通应用 UID 直接拒绝；仅当双开关同时启用、目标插件已在本机安装且载荷存在、更新包经 ECDSA 验签通过且 `keyId`/公钥指纹与已安装记录及 `PluginTrustStore` 已钉扎记录完全一致时才允许更新（支持同 `versionCode` 调试覆盖），未安装的新包、未签名包及更换密钥包一律拒绝。
 - 旧插件记录/备份中的 `enabled=false` 不再生效；宿主升级后插件按当前安装记录默认启用，功能规则仍保持默认关闭。
 
 ## 回归合同

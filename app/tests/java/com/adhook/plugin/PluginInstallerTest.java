@@ -272,6 +272,99 @@ public class PluginInstallerTest {
         assertFalse(PluginInstaller.deleteInstalledFiles(context, "../escape"));
     }
 
+    @Test public void adbUpdateRejectsUninstalledUnsignedAndDifferentSignature() throws Exception {
+        KeyPair originalKey = PluginTestFixtures.keyPair();
+        PluginInstaller installer = installer(1000);
+
+        // 1. Uninstalled plugin must be rejected on ADB update (first install must be manual).
+        PluginTestFixtures.Built v1Signed = signed(ID, 1, TARGET, originalKey);
+        File v1Zip = write(v1Signed, "v1.zip");
+        PluginPreflight uninstalled = installer.preflightAdbUpdate(v1Zip);
+        assertFalse(uninstalled.isOk());
+        assertEquals(InstallError.NOT_INSTALLED, uninstalled.error);
+        assertEquals(InstallError.NOT_INSTALLED, installer.installAdbUpdate(uninstalled, v1Zip, "adb"));
+        assertNull(store.find(ID));
+
+        // 2. Installed unsigned plugin cannot be updated via ADB (no publisher identity to match).
+        PluginTestFixtures.Built unsignedV1 = PluginTestFixtures.build(OTHER_ID, 1, OTHER_TARGET, null, false);
+        File unsignedV1Zip = write(unsignedV1, "unsigned-v1.zip");
+        assertEquals(InstallError.OK, installer.install(
+                installer.preflight(null, unsignedV1Zip, true), unsignedV1Zip, true, false, "local"));
+        PluginTestFixtures.Built signedForUnsigned = signed(OTHER_ID, 2, OTHER_TARGET, originalKey);
+        File signedForUnsignedZip = write(signedForUnsigned, "signed-for-unsigned.zip");
+        PluginPreflight installedUnsigned = installer.preflightAdbUpdate(signedForUnsignedZip);
+        assertEquals(InstallError.INSTALLED_UNSIGNED, installedUnsigned.error);
+
+        // 3. Manually install signed v1, then verify unsigned update & different-key update are blocked.
+        assertEquals(InstallError.OK, installer.install(
+                installer.preflight(null, v1Zip, false), v1Zip, false, true, "local"));
+
+        PluginTestFixtures.Built unsignedUpdate = PluginTestFixtures.build(ID, 2, TARGET, null, false);
+        File unsignedUpdateZip = write(unsignedUpdate, "unsigned-v2.zip");
+        assertEquals(InstallError.UNSIGNED, installer.preflightAdbUpdate(unsignedUpdateZip).error);
+
+        KeyPair otherKey = PluginTestFixtures.keyPair();
+        PluginTestFixtures.Built otherKeyUpdate = signed(ID, 2, TARGET, otherKey);
+        File otherKeyZip = write(otherKeyUpdate, "other-key-v2.zip");
+        PluginPreflight keyChanged = installer.preflightAdbUpdate(otherKeyZip);
+        assertEquals(InstallError.PUBLISHER_CHANGED, keyChanged.error);
+        assertEquals(InstallError.PUBLISHER_CHANGED,
+                installer.installAdbUpdate(keyChanged, otherKeyZip, "adb"));
+
+        // 4. If user explicitly revokes publisher trust, ADB update must refuse until re-trusted in UI.
+        assertTrue(installer.forgetPublisher(ID));
+        PluginTestFixtures.Built sameKeyV2 = signed(ID, 2, TARGET, originalKey);
+        File sameKeyV2Zip = write(sameKeyV2, "same-key-v2.zip");
+        assertEquals(InstallError.UNTRUSTED_PUBLISHER, installer.preflightAdbUpdate(sameKeyV2Zip).error);
+    }
+
+    @Test public void adbUpdateAllowsSameVersionOverwriteAndUpgradeWithSameSignature() throws Exception {
+        KeyPair keyPair = PluginTestFixtures.keyPair();
+        PluginInstaller installer = installer(1000);
+
+        // Manual initial install at versionCode 2.
+        PluginTestFixtures.Built initial = signed(ID, 2, TARGET, keyPair);
+        File initialZip = write(initial, "v2-a.zip");
+        assertEquals(InstallError.OK, installer.install(
+                installer.preflight(null, initialZip, false), initialZip, false, true, "local"));
+
+        // Same versionCode (2) with updated dex/assets succeeds via ADB update.
+        JSONObject sameVerManifest = PluginTestFixtures.manifestJson(ID, 2, TARGET, keyPair);
+        byte[] updatedDex = PluginTestFixtures.sampleDex("hotfix-same-version");
+        Map<String, byte[]> updatedAssets = PluginTestFixtures.sampleAssets("hotfix");
+        PluginTestFixtures.Built sameVersionHotfix = PluginTestFixtures.build(
+                sameVerManifest, updatedDex, updatedAssets, keyPair, true);
+        File sameVersionZip = write(sameVersionHotfix, "v2-b.zip");
+        PluginPreflight sameVerPreflight = installer.preflightAdbUpdate(sameVersionZip);
+        assertTrue(sameVerPreflight.message, sameVerPreflight.isOk());
+        assertFalse(sameVerPreflight.alreadyInstalled);
+        assertEquals(InstallError.OK,
+                installer.installAdbUpdate(sameVerPreflight, sameVersionZip, "adb"));
+
+        InstalledPlugin afterSameVer = store.find(ID);
+        assertNotNull(afterSameVer);
+        assertEquals(2, afterSameVer.getVersionCode());
+        assertEquals("adb", afterSameVer.getSourceId());
+        assertEquals(PluginTestFixtures.sha256(updatedDex), afterSameVer.getDexSha256());
+        File v2Dir = new File(new File(pluginsDirectory, ID), "2");
+        assertArrayEquals(updatedDex, Files.readAllBytes(new File(v2Dir, PluginZip.DEX_ENTRY).toPath()));
+
+        // Downgrade (versionCode 1) is still rejected on ADB update.
+        PluginTestFixtures.Built downgrade = signed(ID, 1, TARGET, keyPair);
+        File downgradeZip = write(downgrade, "v1.zip");
+        assertEquals(InstallError.DOWNGRADE, installer.preflightAdbUpdate(downgradeZip).error);
+
+        // Higher versionCode (3) upgrades cleanly and removes directory "2".
+        PluginTestFixtures.Built v3 = signed(ID, 3, TARGET, keyPair);
+        File v3Zip = write(v3, "v3.zip");
+        PluginPreflight v3Preflight = installer.preflightAdbUpdate(v3Zip);
+        assertTrue(v3Preflight.isOk());
+        assertEquals(InstallError.OK, installer.installAdbUpdate(v3Preflight, v3Zip, "adb"));
+        assertEquals(3, store.find(ID).getVersionCode());
+        assertFalse(v2Dir.exists());
+        assertTrue(new File(new File(pluginsDirectory, ID), "3").isDirectory());
+    }
+
     /** Test seam: force the catalogue commit to fail after files were promoted. */
     private static final class FailingStore extends PluginStore {
         boolean failUpsert;

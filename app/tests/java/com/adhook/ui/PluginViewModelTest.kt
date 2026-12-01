@@ -125,6 +125,44 @@ class PluginViewModelTest {
         )
     }
 
+    @Test
+    fun adbInstallSubSwitchRequiresDeveloperModeAndResetsWhenDeveloperModeTurnsOff() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val repository = PluginRepository(context, io = Dispatchers.Unconfined)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = PluginViewModel(repository, scope)
+            vm.setDeveloperMode(false)
+            assertFalse(vm.state.value.developerMode)
+            assertFalse(vm.state.value.adbInstallEnabled)
+
+            // Cannot turn on ADB push-install while developerMode is off.
+            vm.setAdbInstallEnabled(true)
+            assertFalse(vm.state.value.adbInstallEnabled)
+            assertNotNull(vm.state.value.error)
+            vm.dismissError()
+
+            // Enable developerMode, then enable ADB push-install.
+            vm.setDeveloperMode(true)
+            assertTrue(vm.state.value.developerMode)
+            assertFalse(vm.state.value.adbInstallEnabled)
+            vm.setAdbInstallEnabled(true)
+            assertTrue(vm.state.value.adbInstallEnabled)
+
+            // Turning off developerMode automatically turns off ADB push-install.
+            vm.setDeveloperMode(false)
+            assertFalse(vm.state.value.developerMode)
+            assertFalse(vm.state.value.adbInstallEnabled)
+
+            // Re-enabling developerMode keeps ADB push-install off until explicitly re-enabled.
+            vm.setDeveloperMode(true)
+            assertTrue(vm.state.value.developerMode)
+            assertFalse(vm.state.value.adbInstallEnabled)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun installFakeHostPackage(context: android.content.Context, pkg: String) {
         val appInfo = ApplicationInfo().apply {
             packageName = pkg
