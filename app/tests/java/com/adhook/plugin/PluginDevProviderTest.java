@@ -182,11 +182,38 @@ public class PluginDevProviderTest {
     }
 
     private void stageBytes(String token, byte[] bytes) throws Exception {
-        try (ParcelFileDescriptor pfd = provider.openFile(stagingUri(token), "w");
-             FileOutputStream output = new FileOutputStream(pfd.getFileDescriptor())) {
-            output.write(bytes);
-            output.flush();
+        // Robolectric 4.14.1 emulates ParcelFileDescriptor.createPipe() with a shared temp
+        // file instead of a real pipe: the drain thread can observe EOF before this writer
+        // runs, which leaves the staged zip empty or truncated. Re-stage until the full
+        // package is visible; a real device pipe is blocking and cannot lose data this way.
+        String effectiveToken = token != null ? token : "default";
+        File stagingDir = new File(context.getCacheDir(), "adb-plugin-staging");
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try (ParcelFileDescriptor pfd = provider.openFile(stagingUri(token), "w");
+                 FileOutputStream output = new FileOutputStream(pfd.getFileDescriptor())) {
+                output.write(bytes);
+                output.flush();
+            }
+            if (awaitStagedFile(stagingDir, effectiveToken, bytes.length)) return;
         }
+        throw new AssertionError("暂存插件包未完整写入: " + bytes.length + " 字节");
+    }
+
+    private static boolean awaitStagedFile(File stagingDir, String token, long expectedLength)
+            throws InterruptedException {
+        String prefix = "adb-" + token + "-";
+        long deadline = System.currentTimeMillis() + 2_000L;
+        while (System.currentTimeMillis() < deadline) {
+            File[] files = stagingDir.listFiles(
+                    (dir, name) -> name.startsWith(prefix) && name.endsWith(".zip"));
+            if (files != null) {
+                for (File file : files) {
+                    if (file.length() == expectedLength) return true;
+                }
+            }
+            Thread.sleep(20L);
+        }
+        return false;
     }
 
     private static Uri stagingUri(String token) {
