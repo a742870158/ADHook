@@ -23,6 +23,12 @@ import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 
+data class RuleMutationOutcome(
+    val success: Boolean,
+    val alreadyAbsent: Boolean = false,
+    val errorMessage: String? = null
+)
+
 /**
  * Source definitions, ownership catalogue and independent user overrides.
  * Lock order: this -> ConfigManager -> its appConfigs map. ConfigManager must not call back here.
@@ -50,8 +56,26 @@ class SubscriptionManager private constructor(context: Context) {
     private data class SourceSnapshot(val json: JSONObject, val dirty: Boolean,
         val healthy: Boolean, val warning: String?)
     private data class FileSnapshot(val file: File, val text: String?)
+    internal class PreRestoreState private constructor(
+        private val memory: SourceSnapshot,
+        private val files: List<FileSnapshot>
+    ) {
+        companion object {
+            internal fun capture(manager: SubscriptionManager): PreRestoreState =
+                PreRestoreState(manager.sourceSnapshot(), manager.captureFiles(listOf(manager.subFile, manager.overrideFile, manager.remoteMetaFile)))
+        }
 
-    private fun sourceSnapshot() = SourceSnapshot(exportBackupJson(), overrideStateDirty,
+        internal fun rawFilesJson(): JSONObject = JSONObject().apply {
+            for ((file, text) in files) if (text != null) put(file.name, text)
+        }
+
+        internal fun restore(manager: SubscriptionManager): Boolean {
+            manager.restoreSourceMemory(memory)
+            return manager.rollbackFiles(files)
+        }
+    }
+
+    private fun sourceSnapshot() = SourceSnapshot(buildBackupJson(), overrideStateDirty,
         overrideStateHealthy, pendingLoadWarning)
 
     private fun restoreSourceMemory(previous: SourceSnapshot) {
@@ -363,8 +387,17 @@ class SubscriptionManager private constructor(context: Context) {
     }
 
     /** UI edits commit preference and projection together; no optimistic second ConfigManager save. */
-    @Synchronized fun setRuleEnabled(pkg: String, id: String, enabled: Boolean): Boolean = editRule(pkg, id, enabled)
-    @Synchronized fun removeRule(pkg: String, id: String): Boolean = editRule(pkg, id, null)
+    @Synchronized fun setRuleEnabled(pkg: String, id: String, enabled: Boolean): Boolean =
+        setRuleEnabledDetailed(pkg, id, enabled).success
+
+    @Synchronized fun removeRule(pkg: String, id: String): Boolean =
+        removeRuleDetailed(pkg, id).success
+
+    @Synchronized fun setRuleEnabledDetailed(pkg: String, id: String, enabled: Boolean): RuleMutationOutcome =
+        editRuleDetailed(pkg, id, enabled)
+
+    @Synchronized fun removeRuleDetailed(pkg: String, id: String): RuleMutationOutcome =
+        editRuleDetailed(pkg, id, null)
 
     @Synchronized fun updatePickerRule(
         pkg: String,
@@ -375,57 +408,83 @@ class SubscriptionManager private constructor(context: Context) {
         parentResId: String,
         activityFilter: String,
         maxTextLength: Int
-    ): Boolean {
+    ): Boolean = updatePickerRuleDetailed(
+        pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength
+    ).success
+
+    @Synchronized fun updatePickerRuleDetailed(
+        pkg: String,
+        id: String,
+        name: String,
+        targetValue: String,
+        parentDepth: Int,
+        parentResId: String,
+        activityFilter: String,
+        maxTextLength: Int
+    ): RuleMutationOutcome {
         val trimmedTarget = targetValue.trim()
         val trimmedName = name.trim().ifEmpty { "自定义规则" }
         val trimmedFilter = activityFilter.trim()
         val trimmedParentResId = parentResId.trim()
-        if (trimmedTarget.isEmpty() || trimmedTarget.length > 2000) return false
-        if (trimmedName.length > 200 || trimmedFilter.length > 512) return false
-        if (trimmedParentResId.isNotEmpty() && !PICKER_PARENT_RES_ID_PATTERN.matches(trimmedParentResId)) return false
-        if (parentDepth !in -1..100 || maxTextLength !in 0..2000) return false
-        return sourceTransaction {
-            val cm = ConfigManager.getInstance(appContext)
-            synchronized(cm) {
-                if (!cm.awaitWriteQueueIdle()) return@synchronized false
-                val configs = cm.allAppConfigs
-                val snapshot = cm.snapshotAppConfigs()
-                var committed = false
-                try {
-                    val config = configs[pkg] ?: return@synchronized false
-                    val rule = config.customRules.firstOrNull { it.id == id } ?: return@synchronized false
-                    val isPicker = (rule.source == null || rule.source == CustomRule.SOURCE_PICKER)
-                        && rule.ruleNamespace.isNullOrEmpty()
-                        && RuleIdentity.fromRule(rule) == null
-                    if (!isPicker) return@synchronized false
-                    if (rule.type == CustomRule.TYPE_CLASS_NAME && trimmedTarget in DANGEROUS_GENERIC_CLASSES) {
-                        return@synchronized false
-                    }
-                    rule.name = trimmedName
-                    rule.targetValue = trimmedTarget
-                    rule.parentDepth = parentDepth
-                    RuleAnchors.setParentResId(rule, trimmedParentResId)
-                    rule.activityFilter = trimmedFilter
-                    rule.maxTextLength = if (rule.type == CustomRule.TYPE_TEXT) maxTextLength else 0
-                    committed = cm.saveSynchronously()
-                    committed
-                } finally {
-                    if (!committed) synchronized(configs) { configs.clear(); configs.putAll(snapshot) }
-                }
+        if (trimmedTarget.isEmpty() || trimmedTarget.length > 2000 ||
+            trimmedName.length > 200 || trimmedFilter.length > 512 ||
+            (trimmedParentResId.isNotEmpty() && !PICKER_PARENT_RES_ID_PATTERN.matches(trimmedParentResId)) ||
+            parentDepth !in -1..100 || maxTextLength !in 0..2000) {
+            return RuleMutationOutcome(false, errorMessage = "规则参数无效，请检查输入后重试")
+        }
+        val cm = ConfigManager.getInstance(appContext)
+        return editRuleInConfigManager(cm, pkg, id) { _, rule ->
+            val isPicker = (rule.source == null || rule.source == CustomRule.SOURCE_PICKER)
+                && rule.ruleNamespace.isNullOrEmpty()
+                && RuleIdentity.fromRule(rule) == null
+            if (!isPicker) {
+                return@editRuleInConfigManager RuleMutationOutcome(false, errorMessage = "远程订阅规则不支持在此编辑")
             }
+            if (rule.type == CustomRule.TYPE_CLASS_NAME && trimmedTarget in DANGEROUS_GENERIC_CLASSES) {
+                return@editRuleInConfigManager RuleMutationOutcome(false, errorMessage = "禁止使用通用布局容器类名，请修改后重试")
+            }
+            rule.name = trimmedName
+            rule.targetValue = trimmedTarget
+            rule.parentDepth = parentDepth
+            RuleAnchors.setParentResId(rule, trimmedParentResId)
+            rule.activityFilter = trimmedFilter
+            rule.maxTextLength = if (rule.type == CustomRule.TYPE_TEXT) maxTextLength else 0
+            null
         }
     }
 
-    private fun editRule(pkg: String, id: String, enabled: Boolean?): Boolean = sourceTransaction {
+    private fun editRuleDetailed(pkg: String, id: String, enabled: Boolean?): RuleMutationOutcome {
         val cm = ConfigManager.getInstance(appContext)
-        synchronized(cm) {
-            if (!cm.awaitWriteQueueIdle()) return@synchronized false
-            val configs = cm.allAppConfigs
-            val snapshot = cm.snapshotAppConfigs()
-            var committed = false
-            try {
-                val config = configs[pkg] ?: return@synchronized false
-                val rule = config.customRules.firstOrNull { it.id == id } ?: return@synchronized false
+        val requiresSubscriptionState = synchronized(cm) {
+            if (cm.isConfigBroken) {
+                return RuleMutationOutcome(false, errorMessage = "主配置文件损坏，已暂停保存；请先在设置页恢复完整备份")
+            }
+            val config = cm.allAppConfigs[pkg]
+                ?: return RuleMutationOutcome(false, alreadyAbsent = true, errorMessage = "该规则已不存在，已刷新列表")
+            val rule = config.customRules.firstOrNull { it.id == id }
+                ?: return RuleMutationOutcome(false, alreadyAbsent = true, errorMessage = "该规则已不存在，已刷新列表")
+            val explicitManaged = RuleIdentity.fromRule(rule) != null ||
+                !rule.ruleNamespace.isNullOrEmpty() ||
+                rule.source == CustomRule.SOURCE_REMOTE
+            val legacyIdentity = if (!explicitManaged && overrideStateHealthy && !preferences.isProtectedLocal(pkg, rule)) {
+                RuleReconciler.resolveLegacy(pkg, rule, knownRules.values + remoteDefinitions())
+            } else null
+            explicitManaged || legacyIdentity != null
+        }
+
+        if (!requiresSubscriptionState) {
+            return editRuleInConfigManager(cm, pkg, id) { config, rule ->
+                if (enabled == null) config.customRules.remove(rule) else rule.isEnabled = enabled
+                null
+            }
+        }
+        if (!overrideStateHealthy) {
+            return RuleMutationOutcome(false, errorMessage = "订阅覆盖偏好文件损坏，已暂停修改订阅规则；请先在设置页恢复完整备份")
+        }
+
+        var transactionOutcome: RuleMutationOutcome? = null
+        val committed = sourceTransaction {
+            val outcome = editRuleInConfigManager(cm, pkg, id) { config, rule ->
                 if (!preferences.isProtectedLocal(pkg, rule)) {
                     val identity = RuleReconciler.resolveLegacy(pkg, rule, knownRules.values + remoteDefinitions())
                     if (identity != null) {
@@ -433,13 +492,47 @@ class SubscriptionManager private constructor(context: Context) {
                         overrideStateDirty = true
                     }
                 }
-                if (!persistOverrideState()) return@synchronized false
+                if (!persistOverrideState()) {
+                    return@editRuleInConfigManager RuleMutationOutcome(false, errorMessage = "订阅覆盖偏好写入失败，原配置未改动")
+                }
                 if (enabled == null) config.customRules.remove(rule) else rule.isEnabled = enabled
-                committed = cm.saveSynchronously()
-                committed
-            } finally {
-                if (!committed) synchronized(configs) { configs.clear(); configs.putAll(snapshot) }
+                null
             }
+            transactionOutcome = outcome
+            outcome.success
+        }
+        return if (committed) RuleMutationOutcome(true)
+        else transactionOutcome?.takeIf { !it.success }
+            ?: RuleMutationOutcome(false, errorMessage = "订阅规则保存失败，请检查存储状态后重试")
+    }
+
+    /** Executes a single-rule mutation under ConfigManager's monitor with snapshot rollback on failure. */
+    private fun editRuleInConfigManager(
+        cm: ConfigManager,
+        pkg: String,
+        id: String,
+        mutate: (com.adhook.config.model.AppConfig, CustomRule) -> RuleMutationOutcome?
+    ): RuleMutationOutcome = synchronized(cm) {
+        if (cm.isConfigBroken) {
+            return@synchronized RuleMutationOutcome(false, errorMessage = "主配置文件损坏，已暂停保存；请先在设置页恢复完整备份")
+        }
+        if (!cm.awaitWriteQueueIdle()) {
+            return@synchronized RuleMutationOutcome(false, errorMessage = "配置写入排队超时，请稍后重试")
+        }
+        val configs = cm.allAppConfigs
+        val snapshot = cm.snapshotAppConfigs()
+        var saved = false
+        try {
+            val config = configs[pkg]
+                ?: return@synchronized RuleMutationOutcome(false, alreadyAbsent = true, errorMessage = "该规则已不存在，已刷新列表")
+            val rule = config.customRules.firstOrNull { it.id == id }
+                ?: return@synchronized RuleMutationOutcome(false, alreadyAbsent = true, errorMessage = "该规则已不存在，已刷新列表")
+            mutate(config, rule)?.let { rejection -> return@synchronized rejection }
+            saved = cm.saveSynchronously()
+            if (saved) RuleMutationOutcome(true)
+            else RuleMutationOutcome(false, errorMessage = cm.lastSaveErrorMessage ?: "配置文件写入失败，请检查存储权限或空间后重试")
+        } finally {
+            if (!saved) synchronized(configs) { configs.clear(); configs.putAll(snapshot) }
         }
     }
 
@@ -469,11 +562,19 @@ class SubscriptionManager private constructor(context: Context) {
             .map { it.identity }.distinct().singleOrNull()
     }
 
-    @Synchronized fun exportBackupJson(): JSONObject = JSONObject().apply {
-        check(overrideStateHealthy) { "订阅偏好损坏，无法导出完整备份；原文件已保留" }
+    @Synchronized internal fun isOverrideStateHealthy(): Boolean = overrideStateHealthy
+    @Synchronized internal fun capturePreRestoreState(): PreRestoreState = PreRestoreState.capture(this)
+    @Synchronized internal fun restorePreRestoreState(state: PreRestoreState): Boolean = state.restore(this)
+
+    private fun buildBackupJson(): JSONObject = JSONObject().apply {
         put("subscriptions", JSONArray().also { arr -> subscriptions.forEach { arr.put(it.toJson()) } })
         put("subscription_overrides", overrideJson())
         put("subscription_meta", metaJson())
+    }
+
+    @Synchronized fun exportBackupJson(): JSONObject {
+        check(overrideStateHealthy) { "订阅偏好损坏，无法导出完整备份；原文件已保留" }
+        return buildBackupJson()
     }
 
     /** Compatible keys; absent old override blocks mean empty preferences. Do not apply until config restore. */

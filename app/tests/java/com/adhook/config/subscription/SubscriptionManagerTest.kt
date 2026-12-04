@@ -598,6 +598,40 @@ class SubscriptionManagerTest {
         assertEquals("ad_container", RuleAnchors.getParentResId(rules().single()))
     }
 
+    @Test fun corruptOverrideStateDoesNotBlockPureLocalPickerRuleEditsOrDeletion() {
+        assertTrue(manager.addSubscription(subscription(item("remote-r", "remote_id"))))
+        val remoteRule = rules().single()
+        val localRule = CustomRule("本地拾取", CustomRule.TYPE_RES_ID, "ad_banner", CustomRule.ACTION_COLLAPSE)
+        cm.getAppConfig(pkg)!!.addCustomRule(localRule)
+        assertTrue(cm.saveSynchronously())
+
+        File(context.filesDir, "subscription_overrides.json").writeText("broken preference json")
+        resetSingleton(SubscriptionManager::class.java, "instance")
+        manager = SubscriptionManager.getInstance(context)
+
+        val remoteDelete = manager.removeRuleDetailed(pkg, remoteRule.id)
+        assertFalse(remoteDelete.success)
+        assertFalse(remoteDelete.alreadyAbsent)
+        assertTrue(remoteDelete.errorMessage.orEmpty().contains("订阅覆盖偏好"))
+
+        val localUpdate = manager.updatePickerRuleDetailed(
+            pkg, localRule.id, "本地拾取改名", "ad_banner_v2", 1, "ad_container", "MainActivity", 0
+        )
+        assertTrue(localUpdate.success)
+
+        val localDisable = manager.setRuleEnabledDetailed(pkg, localRule.id, false)
+        assertTrue(localDisable.success)
+        assertFalse(rules().first { it.id == localRule.id }.isEnabled)
+
+        val localDelete = manager.removeRuleDetailed(pkg, localRule.id)
+        assertTrue(localDelete.success)
+        assertTrue(rules().none { it.id == localRule.id })
+
+        val missingDelete = manager.removeRuleDetailed(pkg, localRule.id)
+        assertFalse(missingDelete.success)
+        assertTrue(missingDelete.alreadyAbsent)
+    }
+
     private val sourceFileNames = listOf("subscriptions.json", "subscription_overrides.json", "subscription_meta.json")
     private fun diskSnapshot(): Map<String, String?> = (sourceFileNames + "adhook_config.json").associateWith { name ->
         File(context.filesDir, name).let { if (it.isFile) it.readText() else null }

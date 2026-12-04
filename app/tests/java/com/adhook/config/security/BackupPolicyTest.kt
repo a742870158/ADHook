@@ -129,4 +129,36 @@ class BackupPolicyTest {
         assertEquals("desc", copied.textProperty); assertEquals("equals", copied.textMatchMode)
         assertFalse(copied.isTrimText); assertTrue(copied.isExactActivityFilter)
     }
+
+    @Test fun restoreRecoversCorruptSubscriptionOverridesWhilePreservingPreRestoreSnapshotAndRollback() {
+        val app = AppConfig("com.host")
+        app.addCustomRule(CustomRule("banner", "res_id", "com.host:id/banner", "collapse"))
+        cm.getAppConfig("com.host")!!.addCustomRule(app.customRules.single())
+        assertTrue(cm.save()); assertTrue(cm.awaitPendingWrites())
+        val goodBackup = BackupManager.createBackupJson(context)
+
+        val overrideFile = java.io.File(context.filesDir, "subscription_overrides.json")
+        overrideFile.writeText("broken override json")
+        com.adhook.config.subscription.SubscriptionManager::class.java
+            .getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        val sub = com.adhook.config.subscription.SubscriptionManager.getInstance(context)
+        assertFalse(sub.applyToConfigManager())
+
+        // Rollback preserves the corrupt raw file and unhealthy state if the restore write fails midway.
+        val blocked = java.io.File(context.filesDir, "adhook_config.json.tmp")
+        assertTrue(blocked.mkdir())
+        assertTrue(BackupManager.restore(context, goodBackup).isFailure)
+        assertEquals("broken override json", overrideFile.readText())
+        assertFalse(sub.applyToConfigManager())
+        assertTrue(blocked.delete())
+
+        // Once writable, BackupManager.restore succeeds, archives raw corrupt files, and unlocks overrides.
+        val restored = BackupManager.restore(context, goodBackup).getOrThrow()
+        assertNotNull(restored.preRestoreBackupPath)
+        val preRestoreJson = JSONObject(java.io.File(restored.preRestoreBackupPath!!).readText())
+        assertEquals("broken override json",
+            preRestoreJson.getJSONObject("corrupt_subscription_files").getString("subscription_overrides.json"))
+        assertTrue(sub.applyToConfigManager())
+        assertEquals(1, cm.getAppConfigSnapshot("com.host")!!.customRules.size)
+    }
 }

@@ -77,6 +77,7 @@ public final class ConfigManager {
     /** 已排队但尚未落盘的写入数量：load() 看到它大于 0 时跳过重载，避免用旧磁盘内容回滚内存里刚改的配置。 */
     private final AtomicInteger pendingWrites = new AtomicInteger(0);
     private volatile boolean lastWriteSucceeded = true;
+    private volatile String lastSaveErrorMessage = null;
 
     private ConfigManager(Context context) {
         this.context = context.getApplicationContext();
@@ -273,10 +274,16 @@ public final class ConfigManager {
                 AdHookLog.w("[ConfigManager] 配置目录创建失败: " + dir.getAbsolutePath());
             }
 
-            if (!securePrivateStorage(context)) return false;
+            if (!securePrivateStorage(context)) {
+                lastSaveErrorMessage = "应用私有目录权限校验失败，无法保存配置";
+                return false;
+            }
             File tempFile = new File(dir, CONFIG_TMP_FILE_NAME);
             try (FileOutputStream fos = new FileOutputStream(tempFile)) {
-                if (!makeOwnerOnly(tempFile)) return false;
+                if (!makeOwnerOnly(tempFile)) {
+                    lastSaveErrorMessage = "临时配置文件权限设置失败，无法保存配置";
+                    return false;
+                }
                 fos.write(prettyJson.getBytes(StandardCharsets.UTF_8));
                 fos.flush();
                 fos.getFD().sync();
@@ -287,11 +294,15 @@ public final class ConfigManager {
                     java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             committed = true;
+            lastSaveErrorMessage = null;
             // The owner-only permissions belong to the inode already checked before the move.
             // A post-commit publication error (including linkage failures) must not report an uncommitted file.
             RemoteConfigPublisher.publish(compactJson, launchJson);
             return true;
         } catch (Throwable t) {
+            if (!committed) {
+                lastSaveErrorMessage = "配置文件写入失败，请检查存储空间或目录权限后重试";
+            }
             logPolicyFailure(committed ? "Local config saved; remote publication unavailable" : "Failed to save config", t);
             return committed;
         }
@@ -357,7 +368,15 @@ public final class ConfigManager {
      * Remote delivery/host consumption is deliberately not part of the return value.
      */
     public synchronized boolean saveSynchronously() {
-        if (configBroken || !awaitWriteQueueIdle()) return false;
+        if (configBroken) {
+            lastSaveErrorMessage = "主配置文件损坏，已暂停保存；请先在设置页恢复完整备份";
+            return false;
+        }
+        if (!awaitWriteQueueIdle()) {
+            lastSaveErrorMessage = "配置写入排队超时，请稍后重试";
+            return false;
+        }
+        lastSaveErrorMessage = null;
         long previousVersion = configUpdatedAt;
         try {
             JSONObject root = buildRootJson();
@@ -370,9 +389,14 @@ public final class ConfigManager {
         } catch (Exception failure) {
             configUpdatedAt = previousVersion;
             lastWriteSucceeded = false;
+            lastSaveErrorMessage = "配置序列化失败，无法保存配置";
             AdHookLog.e("[ConfigManager] Synchronous config save failed", failure);
             return false;
         }
+    }
+
+    public String getLastSaveErrorMessage() {
+        return lastSaveErrorMessage;
     }
 
     /** IO-only queue barrier. A previous completed failure does not prevent a new explicit retry. */
@@ -535,12 +559,28 @@ public final class ConfigManager {
 
     /** IO-caller-only: each edit returns its own local commit result, not queue acceptance. */
     private synchronized boolean editApp(String packageName, boolean create, AppEdit edit) {
-        if (!ConfigInputPolicy.isPackageName(packageName) || configBroken) return false;
-        if (!awaitWriteQueueIdle()) return false;
+        if (!ConfigInputPolicy.isPackageName(packageName)) {
+            lastSaveErrorMessage = "无效的应用包名";
+            return false;
+        }
+        if (configBroken) {
+            lastSaveErrorMessage = "主配置文件损坏，已暂停保存；请先在设置页恢复完整备份";
+            return false;
+        }
+        if (!awaitWriteQueueIdle()) {
+            lastSaveErrorMessage = "配置写入排队超时，请稍后重试";
+            return false;
+        }
         AppConfig previous = findAppConfig(packageName);
-        if (previous == null && (!create || appConfigs.size() >= 2000)) return false;
+        if (previous == null && (!create || appConfigs.size() >= 2000)) {
+            lastSaveErrorMessage = previous == null && create ? "应用配置数量已达上限" : "应用配置不存在";
+            return false;
+        }
         AppConfig next = previous == null ? new AppConfig(packageName) : previous.copy();
-        if (!edit.apply(next)) return false;
+        if (!edit.apply(next)) {
+            lastSaveErrorMessage = "目标配置项不存在或参数无效";
+            return false;
+        }
         synchronized (appConfigs) { appConfigs.put(packageName, next); }
         if (saveSynchronously()) return true;
         synchronized (appConfigs) {

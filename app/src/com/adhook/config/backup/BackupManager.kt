@@ -93,7 +93,17 @@ object BackupManager {
         val cm = ConfigManager.getInstance(app)
         val sub = SubscriptionManager.getInstance(app)
         return try { synchronized(sub) { synchronized(cm) restore@{
-            val previous = envelope(cm, sub, incoming.summary.appVersion, PluginBackupCodec.export(app))
+            val plugins = PluginBackupCodec.export(app)
+            val corruptSubSnapshot = if (sub.isOverrideStateHealthy()) null else sub.capturePreRestoreState()
+            val previous = if (corruptSubSnapshot == null) {
+                envelope(cm, sub, incoming.summary.appVersion, plugins)
+            } else {
+                JSONObject().put("type", BACKUP_TYPE).put("schema", SCHEMA_VERSION)
+                    .put("created_at", System.currentTimeMillis()).put("app_version", incoming.summary.appVersion)
+                    .put("config", cm.snapshotJson())
+                    .put("corrupt_subscription_files", corruptSubSnapshot.rawFilesJson())
+                    .put(PluginBackupCodec.KEY, plugins)
+            }
             val preBackupPath = savePreRestoreSnapshot(app, previous.toString(2))
                 ?: return@restore Result.failure<RestoreResult>(IllegalStateException("恢复前快照创建失败，未修改配置"))
             try {
@@ -104,8 +114,11 @@ object BackupManager {
                     pluginOutcome.restoredInstalled, pluginOutcome.pendingReinstall))
             } catch (error: Exception) {
                 // Try every rollback step even if one fails. Keep the disk snapshot for manual recovery.
-                val sourceRestored = runCatching { sub.restoreBackupJson(previous.getJSONArray("subscriptions"),
-                    previous.getJSONObject("subscription_overrides"), previous.getJSONObject("subscription_meta")) }.getOrDefault(false)
+                val sourceRestored = runCatching {
+                    if (corruptSubSnapshot != null) sub.restorePreRestoreState(corruptSubSnapshot)
+                    else sub.restoreBackupJson(previous.getJSONArray("subscriptions"),
+                        previous.getJSONObject("subscription_overrides"), previous.getJSONObject("subscription_meta"))
+                }.getOrDefault(false)
                 val configRestored = runCatching { cm.restoreSnapshot(previous.getJSONObject("config")) }.getOrDefault(false)
                 // Plugin metadata has no durable pre-restore copy; the codec already rolls its own
                 // partial writes back, and this re-apply covers the in-process state if it got further.

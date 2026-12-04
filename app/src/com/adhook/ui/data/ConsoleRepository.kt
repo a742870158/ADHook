@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.adhook.config.backup.BackupManager
 import com.adhook.config.ConfigManager
+import com.adhook.config.subscription.RuleMutationOutcome
 import com.adhook.config.subscription.SubscriptionManager
 import com.adhook.config.model.AppConfig
 import com.adhook.config.model.CustomRule
@@ -158,15 +159,29 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
         awaitClose { appContext.contentResolver.unregisterContentObserver(observer) }
     }.conflate()
 
-    suspend fun setInspectorEnabled(pkg: String, enabled: Boolean): Boolean = mutate { manager.setInspectorEnabled(pkg, enabled) }
-    suspend fun setFeatureEnabled(pkg: String, id: String, enabled: Boolean): Boolean = mutate { manager.setFeatureEnabled(pkg, id, enabled) }
+    suspend fun setInspectorEnabled(pkg: String, enabled: Boolean): Boolean = setInspectorEnabledDetailed(pkg, enabled).success
+    suspend fun setFeatureEnabled(pkg: String, id: String, enabled: Boolean): Boolean = setFeatureEnabledDetailed(pkg, id, enabled).success
 
-    suspend fun setRuleEnabled(pkg: String, id: String, enabled: Boolean): Boolean = mutate {
-        subscriptions.setRuleEnabled(pkg, id, enabled)
+    suspend fun setInspectorEnabledDetailed(pkg: String, enabled: Boolean): RuleMutationOutcome = mutateConfig {
+        manager.setInspectorEnabled(pkg, enabled)
     }
 
-    suspend fun removeRule(pkg: String, id: String): Boolean = mutate {
-        subscriptions.removeRule(pkg, id)
+    suspend fun setFeatureEnabledDetailed(pkg: String, id: String, enabled: Boolean): RuleMutationOutcome = mutateConfig {
+        manager.setFeatureEnabled(pkg, id, enabled)
+    }
+
+    suspend fun setRuleEnabled(pkg: String, id: String, enabled: Boolean): Boolean =
+        setRuleEnabledDetailed(pkg, id, enabled).success
+
+    suspend fun setRuleEnabledDetailed(pkg: String, id: String, enabled: Boolean): RuleMutationOutcome = mutate {
+        subscriptions.setRuleEnabledDetailed(pkg, id, enabled)
+    }
+
+    suspend fun removeRule(pkg: String, id: String): Boolean =
+        removeRuleDetailed(pkg, id).success
+
+    suspend fun removeRuleDetailed(pkg: String, id: String): RuleMutationOutcome = mutate {
+        subscriptions.removeRuleDetailed(pkg, id)
     }
 
     suspend fun updatePickerRule(
@@ -178,8 +193,21 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
         parentResId: String,
         activityFilter: String,
         maxTextLength: Int
-    ): Boolean = mutate {
-        subscriptions.updatePickerRule(pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
+    ): Boolean = updatePickerRuleDetailed(
+        pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength
+    ).success
+
+    suspend fun updatePickerRuleDetailed(
+        pkg: String,
+        id: String,
+        name: String,
+        targetValue: String,
+        parentDepth: Int,
+        parentResId: String,
+        activityFilter: String,
+        maxTextLength: Int
+    ): RuleMutationOutcome = mutate {
+        subscriptions.updatePickerRuleDetailed(pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
     }
 
     suspend fun setSubscriptionEnabled(id: Long, enabled: Boolean): Boolean = mutate { subscriptions.setSubscriptionEnabled(id, enabled) }
@@ -221,6 +249,11 @@ class ConsoleRepository(context: Context, private val io: CoroutineDispatcher = 
             drawable.draw(Canvas(bitmap))
             bitmap.asImageBitmap().also { icons.put(pkg, it) }
         }.getOrNull()
+    }
+
+    private suspend fun mutateConfig(block: () -> Boolean): RuleMutationOutcome = mutate {
+        if (block()) RuleMutationOutcome(true)
+        else RuleMutationOutcome(false, errorMessage = manager.lastSaveErrorMessage ?: "配置保存失败，请检查存储权限或空间后重试")
     }
 
     private suspend fun <T> mutate(block: () -> T): T = withContext(io) { writes.withLock { block() } }

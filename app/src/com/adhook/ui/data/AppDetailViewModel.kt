@@ -2,7 +2,9 @@ package com.adhook.ui.data
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.adhook.config.subscription.RuleMutationOutcome
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +18,11 @@ data class DetailUiState(
     val notice: String? = null
 )
 
-class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel() {
+class AppDetailViewModel(
+    private val repository: ConsoleRepository,
+    private val testScope: CoroutineScope? = null
+) : ViewModel() {
+    private val scope get() = testScope ?: viewModelScope
     private val mutableState = MutableStateFlow(DetailUiState())
     val state: StateFlow<DetailUiState> = mutableState
     private var packageName: String? = null
@@ -36,7 +42,7 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
         val requested = packageName ?: return
         val pkg = mutableState.value.snapshot?.packageName ?: requested
         if (!visible) return
-        statsJob = viewModelScope.launch {
+        statsJob = scope.launch {
             repository.observeRuntimeStats(pkg).collect {
                 if (packageName == requested) refresh(showLoading = false)
             }
@@ -59,7 +65,7 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
             snapshot = if (clear) null else mutableState.value.snapshot,
             notice = mutableState.value.notice
         )
-        loadJob = viewModelScope.launch {
+        loadJob = scope.launch {
             try {
                 val loaded = repository.loadDetail(pkg)
                 if (request == generation) {
@@ -74,10 +80,10 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
         }
     }
 
-    fun inspector(enabled: Boolean) = change { repository.setInspectorEnabled(it, enabled) }
-    fun feature(id: String, enabled: Boolean) = change { repository.setFeatureEnabled(it, id, enabled) }
-    fun rule(id: String, enabled: Boolean) = change { repository.setRuleEnabled(it, id, enabled) }
-    fun remove(id: String) = change(successNotice = "已删除规则") { repository.removeRule(it, id) }
+    fun inspector(enabled: Boolean) = change { repository.setInspectorEnabledDetailed(it, enabled) }
+    fun feature(id: String, enabled: Boolean) = change { repository.setFeatureEnabledDetailed(it, id, enabled) }
+    fun rule(id: String, enabled: Boolean) = change { repository.setRuleEnabledDetailed(it, id, enabled) }
+    fun remove(id: String) = change(successNotice = "已删除规则") { repository.removeRuleDetailed(it, id) }
 
     fun updateRule(
         id: String,
@@ -88,26 +94,37 @@ class AppDetailViewModel(private val repository: ConsoleRepository) : ViewModel(
         activityFilter: String,
         maxTextLength: Int
     ) = change(successNotice = "规则已更新") { pkg ->
-        repository.updatePickerRule(pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
+        repository.updatePickerRuleDetailed(pkg, id, name, targetValue, parentDepth, parentResId, activityFilter, maxTextLength)
     }
 
     fun dismissError() { mutableState.value = mutableState.value.copy(error = null) }
     fun dismissNotice() { mutableState.value = mutableState.value.copy(notice = null) }
 
-    private fun change(successNotice: String? = null, action: suspend (String) -> Boolean) {
+    private fun change(successNotice: String? = null, action: suspend (String) -> RuleMutationOutcome) {
         val requested = packageName ?: return
         val pkg = mutableState.value.snapshot?.takeIf { !mutableState.value.loading }?.packageName ?: return
         viewModelScope.launch {
             try {
-                val ok = action(pkg)
+                val result = action(pkg)
                 if (packageName == requested) {
-                    if (ok) {
-                        if (successNotice != null) {
-                            mutableState.value = mutableState.value.copy(notice = successNotice)
+                    when {
+                        result.success -> {
+                            if (successNotice != null) {
+                                mutableState.value = mutableState.value.copy(notice = successNotice)
+                            }
+                            refresh(showLoading = false)
                         }
-                        refresh(showLoading = false)
-                    } else {
-                        mutableState.value = mutableState.value.copy(error = "保存失败，请检查输入并重试")
+                        result.alreadyAbsent -> {
+                            mutableState.value = mutableState.value.copy(
+                                notice = result.errorMessage ?: "该规则已不存在，已刷新列表"
+                            )
+                            refresh(showLoading = false)
+                        }
+                        else -> {
+                            mutableState.value = mutableState.value.copy(
+                                error = result.errorMessage ?: "保存失败，请重试"
+                            )
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
